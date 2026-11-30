@@ -531,7 +531,7 @@ function showChat(status) {
   els.chatError.hidden = !status.error
   els.chatError.textContent = status.error
   els.chatAttach.hidden = !status.attach
-  els.chatAttach.textContent = status.attach ? `Open it in a terminal: ${status.attach}` : ''
+  els.chatAttach.title = status.attach ? `Copy the command that attaches a terminal to this session: ${status.attach}` : ''
   els.draft.hidden = !status.draft
   els.draft.textContent = status.draft
   renderAsks(status.asks)
@@ -879,6 +879,7 @@ els.terminalToggle.addEventListener('click', () => {
   setTerminal(!terminalOpen)
   if (terminalOpen) terminal.focus()
 })
+els.chatAttach.innerHTML = COPY_ICON
 els.chatAttach.addEventListener('click', async () => {
   if (!current?.chat?.attach) return
   await copyText(current.chat.attach)
