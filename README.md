@@ -6,6 +6,8 @@ Everything stays on your machine. The server reads the transcripts Claude Code a
 
 This is an early personal project. It runs on Linux, on Windows through WSL and on macOS. It reads Claude Code's own files, which are not a public interface, so a Claude Code update can change what it sees. It was last tested with Claude Code 2.1.331 on Linux and 2.1.332 on macOS.
 
+What is planned next is in [ROADMAP.md](ROADMAP.md).
+
 ## What it does
 
 ### Read your sessions
