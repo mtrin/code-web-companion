@@ -76,6 +76,12 @@ export class TmuxWeb {
     return this.run(['capture-pane', '-p', '-t', `=${name}:`]).catch(() => '')
   }
 
+  // A variable the session was started with, or '' when it has none.
+  async environment(name: string, key: string): Promise<string> {
+    const line = await this.run(['show-environment', '-t', `=${name}`, key]).catch(() => '')
+    return line.startsWith(`${key}=`) ? line.slice(key.length + 1).replace(/\n$/, '') : ''
+  }
+
   attachCommand(name: string): string {
     return `tmux -L ${this.socket} attach -t ${name}`
   }

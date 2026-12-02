@@ -5,7 +5,7 @@ import type { TmuxWeb } from '../tmux-web/server.ts'
 import { openSessions, VIEWER_ENTRYPOINT, type OpenSession } from '../transcript/open.ts'
 import { ChatHost } from './host.ts'
 import { shellEnvironment } from './launch.ts'
-import { ancestors, paneOf, TerminalLink } from './terminal.ts'
+import { ancestors, EDITOR_BUFFER_KEY, editorEnvironment, paneOf, TerminalLink } from './terminal.ts'
 import type { ChatLink, ChatStatus, Decision, LinkOptions } from './types.ts'
 
 type Listener = (status: ChatStatus) => void
@@ -15,6 +15,7 @@ interface Server {
   pane: string
   terminal?: string
   attach?: string
+  editorBuffer?: string
 }
 
 const SWEEP_MS = 60_000
@@ -46,10 +47,10 @@ export class ChatRegistry {
     return new Set([...this.links.keys(), ...this.starting.keys()])
   }
 
-  summary(id: string): Pick<ChatStatus, 'joined' | 'mode' | 'state' | 'leaving'> | null {
+  summary(id: string): Pick<ChatStatus, 'joined' | 'mode' | 'state' | 'leaving' | 'closesOnLeave'> | null {
     if (!this.links.has(id) && !this.starting.has(id)) return null
-    const { joined, mode, state, leaving } = this.status(id)
-    return { joined, mode, state, leaving }
+    const { joined, mode, state, leaving, closesOnLeave } = this.status(id)
+    return { joined, mode, state, leaving, closesOnLeave }
   }
 
   status(id: string): ChatStatus {
@@ -66,7 +67,22 @@ export class ChatRegistry {
       asks: [],
       error: last?.error ?? '',
       notice: last?.notice ?? '',
-      ...(starting ? { where: 'Starting Claude in tmux-web.', ...starting } : {}),
+      ...(starting ? { where: 'Starting Claude in tmux-web.', closesOnLeave: true, ...starting } : {}),
+    }
+  }
+
+  // Links the page to every Claude running in tmux-web that it is not linked to yet, such as after the companion
+  // restarts, so those sessions show as joined and Leave can close them. It never starts Claude.
+  async adopt(): Promise<void> {
+    if (!(await this.tmuxWeb.panes()).some((pane) => !pane.dead)) return
+    for (const [id, entries] of await openSessions(this.config.registryDir)) {
+      if (this.links.has(id) || this.starting.has(id)) continue
+      for (const entry of entries.filter((item) => item.entrypoint !== VIEWER_ENTRYPOINT && paneOf(item.tmux))) {
+        const server = await this.serverOf(entry)
+        if (!server.terminal) continue
+        await this.connect(id, (options) => new TerminalLink({ ...options, pid: entry.pid, ...server }))
+        break
+      }
     }
   }
 
@@ -101,7 +117,9 @@ export class ChatRegistry {
     try {
       if (!(await this.tmuxWeb.has(name))) {
         const command = [...this.config.claudeWrapper, this.config.claudeBin, '--resume', id]
-        await this.tmuxWeb.start({ name, cwd, command, env: await shellEnvironment(), cols: START_COLS, rows: START_ROWS })
+        const shell = await shellEnvironment()
+        const env = { ...shell, ...editorEnvironment(shell, this.config, name) }
+        await this.tmuxWeb.start({ name, cwd, command, env, cols: START_COLS, rows: START_ROWS })
       }
       const entry = await this.waitForClaude(id, name)
       const server = await this.serverOf(entry)
@@ -138,11 +156,13 @@ export class ChatRegistry {
   }
 
   // Which tmux server holds the session's pane: tmux-web when one of its panes runs Claude or one of Claude's parents.
+  // A tmux-web session started with the page's editor gets messages through it; any other pane gets them pasted.
   private async serverOf(entry: OpenSession): Promise<Server> {
     const chain = [entry.pid, ...(await ancestors(entry.pid))]
     const pane = (await this.tmuxWeb.panes()).find((item) => !item.dead && chain.includes(item.pid))
     if (!pane) return { run: this.defaultTmux, pane: paneOf(entry.tmux) }
-    return { run: this.tmuxWeb.run, pane: pane.pane, terminal: pane.session, attach: this.tmuxWeb.attachCommand(pane.session) }
+    const editorBuffer = await this.tmuxWeb.environment(pane.session, EDITOR_BUFFER_KEY)
+    return { run: this.tmuxWeb.run, pane: pane.pane, terminal: pane.session, attach: this.tmuxWeb.attachCommand(pane.session), ...(editorBuffer ? { editorBuffer } : {}) }
   }
 
   private async openElsewhere(id: string): Promise<OpenSession[]> {
@@ -174,8 +194,9 @@ export class ChatRegistry {
     return this.status(id)
   }
 
-  leave(id: string): ChatStatus {
-    this.links.get(id)?.leave()
+  // Leave as pressed on the page: Claude in tmux-web or headless ends, a pane in your own tmux is only disconnected.
+  async leave(id: string): Promise<ChatStatus> {
+    await this.links.get(id)?.end()
     return this.status(id)
   }
 
@@ -227,8 +248,9 @@ export class ChatRegistry {
   private sweep(): void {
     const now = Date.now()
     for (const [id, link] of this.links) {
-      if (this.listeners.has(id) || link.busy) continue
+      if (this.listeners.has(id) || link.busy || link.stays) continue
       if (now - link.lastActivity > this.config.chatIdleMs) link.leave()
     }
+    void this.adopt().catch((error) => logError('chat adopt', '', error instanceof Error ? error.message : String(error)))
   }
 }

@@ -34,6 +34,7 @@ export async function createApp(config: Config): Promise<Viewer> {
   const pool = new FollowerPool(createRenderer({ wslDistro: config.wslDistro }), config.pollMs)
   const tmuxWeb = new TmuxWeb(config.tmuxBin, config.tmuxSocket, serviceEnvironment())
   const chats = new ChatRegistry(config, tmuxWeb)
+  void chats.adopt().catch((error) => logError('chat adopt', '', error instanceof Error ? error.message : String(error)))
   const token = createToken()
   const hljsCss = await readFile(createRequire(import.meta.url).resolve('highlight.js/styles/github-dark.css'), 'utf8')
   const publicDir = path.relative(process.cwd(), path.join(config.appRoot, 'public')) || '.'
@@ -146,7 +147,13 @@ export async function createApp(config: Config): Promise<Viewer> {
     return c.json(chats.status(id))
   })
 
-  app.post('/api/sessions/:id/chat/leave', (c) => c.json(chats.leave(c.req.param('id'))))
+  app.post('/api/sessions/:id/chat/leave', async (c) => {
+    try {
+      return c.json(await chats.leave(c.req.param('id')))
+    } catch (error) {
+      return refuse(c, 'leave', error)
+    }
+  })
 
   app.post('/api/sessions/:id/chat/messages', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { text?: unknown }
