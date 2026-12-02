@@ -250,6 +250,7 @@ A second test checked the editor route the same way, with Claude Code 2.1.332. S
   - memory management linking, unlinking with a toggle
 - **Fast compaction outside Claude Code.** A compaction that keeps the chat, your prompts and Claude's replies, and drops every tool call and its result. It needs no model, so it can run offline. The first step is to find out how Claude Code's own compaction works.
 - **Selection that grows with each click.** In the notes view, each click grows the selection one step instead of today's selection: up to the comma, up to the period, the sentence, then the paragraph or block. After the largest step the next click starts again from the smallest.
+- **Decode task results.** When a background task or agent finishes, Claude Code records a user message with origin `task-notification`, holding a `<task-notification>` block: task and tool use IDs, the output file, status, a summary such as `Agent "…" finished`, the result, and usage (tokens, tool uses, duration). The page shows that block as raw XML. It would read the fields instead and show one line, such as "Agent "Context file loading and multi-repo" finished · 6 tool uses · 168k tokens · 29 s", with the result behind a click and the IDs, output file and note left out.
 
 ## License
 
