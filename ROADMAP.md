@@ -58,4 +58,5 @@ A second test checked the editor route the same way, with Claude Code 2.1.332. S
 - A VS Code extension. The companion inside VS Code. A bigger project: it may need the code split into modules, and a decision on whether it lives in this repo or in a repo of its own.
 - A Markdown editor for VS Code. A sister project: a Markdown editor built around my editor preferences and features, as a VS Code extension.
 - A Markdown editor app. A sister project: the same editor, with the same preferences and features, as an app of its own.
+- A Markdown app for iOS. A sister project with the same notation principles, and the good features this project develops over time.
 - A remote control app for iOS. Drives the companion from an iPhone, designed to work local to local: from the phone straight to the computer running the companion.
