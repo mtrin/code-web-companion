@@ -5,7 +5,7 @@ import type { TmuxWeb } from '../tmux-web/server.ts'
 import { openSessions, VIEWER_ENTRYPOINT, type OpenSession } from '../transcript/open.ts'
 import { ChatHost } from './host.ts'
 import { shellEnvironment } from './launch.ts'
-import { ancestors, paneOf, TerminalLink } from './terminal.ts'
+import { ancestors, EDITOR_BUFFER_KEY, editorEnvironment, paneOf, TerminalLink } from './terminal.ts'
 import type { ChatLink, ChatStatus, Decision, LinkOptions } from './types.ts'
 
 type Listener = (status: ChatStatus) => void
@@ -15,6 +15,7 @@ interface Server {
   pane: string
   terminal?: string
   attach?: string
+  editorBuffer?: string
 }
 
 const SWEEP_MS = 60_000
@@ -101,7 +102,9 @@ export class ChatRegistry {
     try {
       if (!(await this.tmuxWeb.has(name))) {
         const command = [...this.config.claudeWrapper, this.config.claudeBin, '--resume', id]
-        await this.tmuxWeb.start({ name, cwd, command, env: await shellEnvironment(), cols: START_COLS, rows: START_ROWS })
+        const shell = await shellEnvironment()
+        const env = { ...shell, ...editorEnvironment(shell, this.config, name) }
+        await this.tmuxWeb.start({ name, cwd, command, env, cols: START_COLS, rows: START_ROWS })
       }
       const entry = await this.waitForClaude(id, name)
       const server = await this.serverOf(entry)
@@ -138,11 +141,13 @@ export class ChatRegistry {
   }
 
   // Which tmux server holds the session's pane: tmux-web when one of its panes runs Claude or one of Claude's parents.
+  // A tmux-web session started with the page's editor gets messages through it; any other pane gets them pasted.
   private async serverOf(entry: OpenSession): Promise<Server> {
     const chain = [entry.pid, ...(await ancestors(entry.pid))]
     const pane = (await this.tmuxWeb.panes()).find((item) => !item.dead && chain.includes(item.pid))
     if (!pane) return { run: this.defaultTmux, pane: paneOf(entry.tmux) }
-    return { run: this.tmuxWeb.run, pane: pane.pane, terminal: pane.session, attach: this.tmuxWeb.attachCommand(pane.session) }
+    const editorBuffer = await this.tmuxWeb.environment(pane.session, EDITOR_BUFFER_KEY)
+    return { run: this.tmuxWeb.run, pane: pane.pane, terminal: pane.session, attach: this.tmuxWeb.attachCommand(pane.session), ...(editorBuffer ? { editorBuffer } : {}) }
   }
 
   private async openElsewhere(id: string): Promise<OpenSession[]> {

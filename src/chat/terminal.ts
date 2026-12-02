@@ -1,3 +1,4 @@
+import path from 'node:path'
 import type { Config } from '../config.ts'
 import { processLookup } from '../processes.ts'
 import { tmuxRunner, type TmuxRun } from '../tmux-web/run.ts'
@@ -13,11 +14,17 @@ interface TerminalOptions extends LinkOptions {
   // Set when the pane belongs to tmux-web: its session name and the command that attaches a terminal to it.
   terminal?: string
   attach?: string
+  // Set when Claude's external editor is the page's own (see page-editor.sh): the tmux buffer it takes the message from.
+  editorBuffer?: string
 }
 
 const POLL_MS = 1500
 const ENTER_DELAY_MS = 200
+const EDITOR_POLL_MS = 50
+const EDITOR_TIMEOUT_MS = 5000
 const BUFFER = 'code-web-companion'
+const PAGE_EDITOR = path.join(import.meta.dirname, 'page-editor.sh')
+export const EDITOR_BUFFER_KEY = 'CODE_WEB_BUFFER'
 const PANE_FORMAT = '#{pane_pid} #{window_panes} #{pane_index} window #{session_name}:#{window_index} "#{window_name}"'
 const PANE_INFO = /^(\d+) (\d+) (\d+) (.*)$/
 const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f]/g
@@ -26,6 +33,20 @@ const STATES: Record<string, ChatState> = { busy: 'working', waiting: 'waiting',
 export function paneOf(tmuxField: string): string {
   const pane = tmuxField.slice(tmuxField.lastIndexOf('.') + 1)
   return /^%\d+$/.test(pane) ? pane : ''
+}
+
+// Variables that make the page's helper Claude's external editor in a session the page starts. Your own editor
+// (VISUAL, else EDITOR) is kept for the helper to open when no message is waiting. Claude Code splits the editor
+// command on spaces, so a clone whose path has a space keeps your editor, and messages are pasted instead.
+export function editorEnvironment(shell: Record<string, string>, config: Config, session: string): Record<string, string> {
+  if (/\s/.test(PAGE_EDITOR)) return {}
+  return {
+    VISUAL: PAGE_EDITOR,
+    CODE_WEB_EDITOR: shell.VISUAL || shell.EDITOR || '',
+    CODE_WEB_TMUX: config.tmuxBin,
+    CODE_WEB_SOCKET: config.tmuxSocket,
+    [EDITOR_BUFFER_KEY]: `${BUFFER}-${session}`,
+  }
 }
 
 export class TerminalLink implements ChatLink {
@@ -77,10 +98,13 @@ export class TerminalLink implements ChatLink {
     if (this.state === 'waiting') throw new Error('Claude is waiting for an answer in the terminal. Answer it there, then send again.')
     await this.verifyPane()
     const clean = text.replace(/\r\n?/g, '\n').replace(CONTROL_CHARS, '')
-    const { pane } = this.options
-    await this.tmux(['load-buffer', '-b', BUFFER, '-'], clean)
-    await this.tmux(['paste-buffer', '-b', BUFFER, '-d', '-p', '-t', pane])
-    await new Promise((resolve) => setTimeout(resolve, ENTER_DELAY_MS))
+    const { pane, editorBuffer } = this.options
+    if (editorBuffer) await this.typeThroughEditor(clean, editorBuffer)
+    else {
+      await this.tmux(['load-buffer', '-b', BUFFER, '-'], clean)
+      await this.tmux(['paste-buffer', '-b', BUFFER, '-d', '-p', '-t', pane])
+    }
+    await sleep(ENTER_DELAY_MS)
     await this.tmux(['send-keys', '-t', pane, 'Enter'])
     this.lastActivity = Date.now()
     this.state = 'working'
@@ -100,6 +124,27 @@ export class TerminalLink implements ChatLink {
 
   leave(): void {
     this.close('')
+  }
+
+  // Claude Code wraps a pasted message of a few lines or more in <pasted_content> tags, but takes text from its external
+  // editor as typed. Here that editor is the page's helper: Ctrl+G opens it, and it takes the message from a tmux buffer,
+  // deletes the buffer and closes. Claude Code reads the prompt file back as soon as the helper exits.
+  private async typeThroughEditor(text: string, buffer: string): Promise<void> {
+    await this.tmux(['load-buffer', '-b', buffer, '-'], text)
+    await this.tmux(['send-keys', '-t', this.options.pane, 'C-g'])
+    const until = Date.now() + EDITOR_TIMEOUT_MS
+    while (await this.hasBuffer(buffer)) {
+      if (Date.now() > until) {
+        await this.tmux(['delete-buffer', '-b', buffer]).catch(() => undefined)
+        throw new Error('Claude Code did not open its editor for the message (Ctrl+G), so nothing was sent. Send again.')
+      }
+      await sleep(EDITOR_POLL_MS)
+    }
+  }
+
+  private async hasBuffer(buffer: string): Promise<boolean> {
+    const names = await this.tmux(['list-buffers', '-F', '#{buffer_name}']).catch(() => '')
+    return names.split('\n').includes(buffer)
   }
 
   private async refresh(): Promise<void> {
@@ -141,6 +186,10 @@ export class TerminalLink implements ChatLink {
   private tmux(args: string[], input?: string): Promise<string> {
     return this.run(args, input)
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 export async function ancestors(pid: number): Promise<number[]> {
