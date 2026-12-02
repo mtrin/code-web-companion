@@ -217,41 +217,6 @@ The server is Node running TypeScript directly through type stripping, so the co
 | `code-web-companion.service`         | Example systemd user unit                                                                                                  |
 | `com.mtrin.code-web-companion.plist` | Example launchd agent for macOS                                                                                            |
 
-## Roadmap
-
-Not built yet, roughly in the order wanted. The direction is a tmux companion for Claude Code: the page reads transcripts and types into the session's tmux pane, and relies less on the Agent SDK over time; the SDK route already runs only with `HEADLESS_CHAT=1`.
-
-A test with a throwaway session in a detached tmux session checked the paste route: bracketed paste, then Enter 200 ms later. Slash commands such as `/rename` and `/context` ran even with Claude Code's own command menu open, because the exact name is the top match. A message ending in `@file` made Claude Code read that file before answering, even with its file picker open. Command runs and their output land in the transcript as `system` records with subtype `local_command`, which the page already shows.
-
-A second test checked the editor route the same way, with Claude Code 2.1.332. Six-line messages, a message after a draft typed in the pane, a message sent while a tool call ran, and `/exit` all arrived as typed text, with no `<pasted_content>` tags; the message sent during the tool call was queued and delivered as Claude Code does for typed messages. Ctrl+G with no message waiting opened the user's own editor, and a session started without the helper still got the paste.
-
-- **Notes on any reply, not only the last.** Let any reply open the notes view in place, store notes per reply, and group them in the sent message under a short header per reply. Older and Newer buttons in the notes view and a notes icon on every reply move between them.
-- **Slash command menu in the message box.** The menu takes the session's skills from the transcript's `skill_listing` attachment, plus a short list of built-in commands that run without a picker: `/compact`, `/context`, `/clear`, `/rename <name>`, `/model <name>`. Commands that open a picker would open it in the terminal, so the menu leaves them out. `/clear` starts a new session ID, so the page would follow it to the new transcript.
-- **Tool activity.** Show each tool call as one collapsed line with its result behind a click, without letting hundreds of calls bury the conversation.
-- **Weekly usage beside the context bar.** Transcripts never record plan limits, but Claude Code passes them to the status line command: `rate_limits.seven_day.used_percentage` and `resets_at`, with `five_hour` beside them. A small status line script would save that JSON for the page. The figure updates only while a terminal session is active, so the page shows its age.
-- **`@` file search in the message box.** A server route lists the files in the session's folder, and the box offers them after `@` with fuzzy matching. The tmux paste carries `@path` unchanged.
-- **Edits to a reply.** An edit mode where typing changes the reply. Notes follow the edits, and each edit goes out as a small `diff` block with Claude's original wording on the minus side. Typing directly in the rendered view comes last.
-- **Search across all chats with Ctrl+K.** A fuzzy search over every session, live and archived, matching prompts and replies as well as titles and folders. Moving through the results previews the matching part of each chat, and Enter opens the session at that spot. Transcripts grow to gigabytes, mostly tool output, so the server keeps an index of prompt and reply text only.
-- **Start a new chat in tmux from the page.** Resuming a closed session in the companion's tmux server is done, and it replaced the headless SDK route as the default. Still to come: a New session button that starts a brand new Claude session in a chosen working folder the same way, and joins it through the paste route.
-- **Headless and tmux chats look different.** The sidebar chat icon, the status beside the message box and the session header each show the mode. The planned choice before going headless became the `HEADLESS_CHAT` setting, off by default.
-- **The page drives tmux.** The page lists tmux sessions and windows with the Claude session running in each, and can bring a window to the front, open, close or rename one. Answering approvals and questions is done through the terminal panel, which shows Claude's real screen, so the page does not need to read Claude Code's screen layout with `tmux capture-pane`.
-- **Rename sessions.** For a session open in a tmux pane, the page pastes `/rename <name>`. Otherwise the server appends the record Claude Code writes for a rename, `{"type":"custom-title","customTitle":"<name>","sessionId":"<id>"}`.
-- **Resize or hide the sidebar.** A drag handle sets its width, and a button and a key hide it. Both are kept in the browser.
-- **Resize the message box.** A drag handle on its top edge sets its height, kept in the browser; a double click restores the default.
-- **Refine the context bar colour.** The bar uses a light blue, `--context` in `public/style.css`, so it stands apart from the darker blue border of the selected row. The exact shade is not settled.
-- **Never lose a chat to Claude Code's cleanup.** By default the server archives a session one day before Claude Code's `cleanupPeriodDays` limit would delete it, skipping open sessions. It checks when the service starts and then every hour, so a computer that was off for a while is covered before the first new session runs the cleanup. A full backup that copies each transcript as it grows is an optional extra.
-- **Compress archived chats, and show them as usual.** Archived transcripts never change, so archiving can compress them with zstd and unarchiving puts back the plain file that `claude --resume` needs. Node's built-in `zlib` reads it, so the page opens a compressed chat like any other.
-- **An install command.** One command that writes the systemd or launchd service with the right paths filled in.
-- **A faster terminal panel.** Typing in the panel feels a little slower than in a terminal app, most visibly at the caret. First measure where the time goes: sending the key, tmux and Claude, and drawing. If drawing dominates, switch xterm.js to its GPU renderer, `@xterm/addon-webgl`, which draws on the GPU the way Ghostty does instead of with page elements.
-- **macOS permissions of its own.** Sessions in the companion's tmux server get their macOS privacy permissions through the service's `node`, so granting one there grants it to every node script. A small app bundle that launchd starts in place of `node` would give the companion its own identity, so its permissions cover only its own sessions.
-- claude project management
-- Fancy tmux commands or workflows started from web like
-  - Temporarily add another project (memories etc) to this project or session
-  - memory management linking, unlinking with a toggle
-- **Fast compaction outside Claude Code.** A compaction that keeps the chat, your prompts and Claude's replies, and drops every tool call and its result. It needs no model, so it can run offline. The first step is to find out how Claude Code's own compaction works.
-- **Selection that grows with each click.** In the notes view, each click grows the selection one step instead of today's selection: up to the comma, up to the period, the sentence, then the paragraph or block. After the largest step the next click starts again from the smallest.
-- **Decode task results.** When a background task or agent finishes, Claude Code records a user message with origin `task-notification`, holding a `<task-notification>` block: task and tool use IDs, the output file, status, a summary such as `Agent "…" finished`, the result, and usage (tokens, tool uses, duration). The page shows that block as raw XML. It would read the fields instead and show one line, such as "Agent "Context file loading and multi-repo" finished · 6 tool uses · 168k tokens · 29 s", with the result behind a click and the IDs, output file and note left out.
-
 ## License
 
 MIT
