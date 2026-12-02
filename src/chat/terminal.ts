@@ -22,6 +22,7 @@ const POLL_MS = 1500
 const ENTER_DELAY_MS = 200
 const EDITOR_POLL_MS = 50
 const EDITOR_TIMEOUT_MS = 5000
+const EXIT_TIMEOUT_MS = 10_000
 const BUFFER = 'code-web-companion'
 const PAGE_EDITOR = path.join(import.meta.dirname, 'page-editor.sh')
 export const EDITOR_BUFFER_KEY = 'CODE_WEB_BUFFER'
@@ -59,10 +60,19 @@ export class TerminalLink implements ChatLink {
   private error = ''
   private place = ''
   private poller: NodeJS.Timeout | undefined
+  // Leave was pressed for Claude in tmux-web: /exit goes in once the turn ends.
+  private exiting = false
+  private exitSent = false
+  private exitBy = 0
 
   constructor(options: TerminalOptions) {
     this.options = options
     this.run = options.run ?? tmuxRunner(options.config.tmuxBin)
+  }
+
+  // Claude in tmux-web stays linked for as long as it runs, so the page shows it as joined and can close it.
+  get stays(): boolean {
+    return Boolean(this.options.terminal)
   }
 
   status(): ChatStatus {
@@ -74,12 +84,13 @@ export class TerminalLink implements ChatLink {
       joined: !this.closed,
       mode: 'terminal',
       state: this.closed ? 'closed' : this.state,
-      leaving: false,
+      leaving: this.exiting && !this.closed,
       draft: '',
       asks: [],
       error: this.error,
       notice: '',
       where: this.closed ? '' : where,
+      closesOnLeave: Boolean(terminal),
       ...(terminal && !this.closed ? { terminal, attach } : {}),
     }
   }
@@ -95,20 +106,25 @@ export class TerminalLink implements ChatLink {
   async send(text: string): Promise<void> {
     await this.refresh()
     if (this.closed) throw new Error('The terminal session has closed.')
+    if (this.exiting) throw new Error('This chat is closing.')
     if (this.state === 'waiting') throw new Error('Claude is waiting for an answer in the terminal. Answer it there, then send again.')
     await this.verifyPane()
-    const clean = text.replace(/\r\n?/g, '\n').replace(CONTROL_CHARS, '')
-    const { pane, editorBuffer } = this.options
-    if (editorBuffer) await this.typeThroughEditor(clean, editorBuffer)
-    else {
-      await this.tmux(['load-buffer', '-b', BUFFER, '-'], clean)
-      await this.tmux(['paste-buffer', '-b', BUFFER, '-d', '-p', '-t', pane])
-    }
-    await sleep(ENTER_DELAY_MS)
-    await this.tmux(['send-keys', '-t', pane, 'Enter'])
+    await this.type(text.replace(/\r\n?/g, '\n').replace(CONTROL_CHARS, ''))
     this.lastActivity = Date.now()
     this.state = 'working'
     this.publish()
+  }
+
+  // Leave on the page. Claude in tmux-web gets /exit once its turn ends, which also ends its tmux session. A pane in your
+  // own tmux is only disconnected: you opened it there, so you close it there.
+  async end(): Promise<void> {
+    if (!this.options.terminal) return this.leave()
+    await this.refresh()
+    if (this.closed || this.exiting) return
+    if (this.state === 'waiting') throw new Error('Claude is waiting for an answer in the terminal. Answer it there, then leave again.')
+    this.exiting = true
+    this.publish()
+    if (this.state === 'idle') await this.exit()
   }
 
   async interrupt(): Promise<void> {
@@ -124,6 +140,42 @@ export class TerminalLink implements ChatLink {
 
   leave(): void {
     this.close('')
+  }
+
+  // Ctrl+C first cancels whatever is in Claude's input, so /exit runs as a command rather than ending a draft.
+  private async exit(): Promise<void> {
+    if (this.exitSent) return
+    this.exitSent = true
+    try {
+      await this.verifyPane()
+      await this.tmux(['send-keys', '-t', this.options.pane, 'C-c'])
+      await sleep(ENTER_DELAY_MS)
+      await this.type('/exit')
+      this.exitBy = Date.now() + EXIT_TIMEOUT_MS
+    } catch (error) {
+      this.stopExiting(`Could not close Claude: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
+    }
+  }
+
+  private stopExiting(error: string): void {
+    this.exiting = false
+    this.exitSent = false
+    this.exitBy = 0
+    this.error = error
+    this.publish()
+  }
+
+  // Puts the text in Claude's input and presses Enter: through the page's editor when Claude has it, otherwise as a paste.
+  private async type(text: string): Promise<void> {
+    const { pane, editorBuffer } = this.options
+    if (editorBuffer) await this.typeThroughEditor(text, editorBuffer)
+    else {
+      await this.tmux(['load-buffer', '-b', BUFFER, '-'], text)
+      await this.tmux(['paste-buffer', '-b', BUFFER, '-d', '-p', '-t', pane])
+    }
+    await sleep(ENTER_DELAY_MS)
+    await this.tmux(['send-keys', '-t', pane, 'Enter'])
   }
 
   // Claude Code wraps a pasted message of a few lines or more in <pasted_content> tags, but takes text from its external
@@ -151,11 +203,13 @@ export class TerminalLink implements ChatLink {
     if (this.closed) return
     const { config, pid, id } = this.options
     const entry = await openEntry(config.registryDir, pid, id)
-    if (!entry) return this.close('The terminal session closed. Join again to chat from here.')
+    if (!entry) return this.close(this.exiting ? '' : 'The terminal session closed. Join again to chat from here.')
+    if (this.exitBy && Date.now() > this.exitBy) this.stopExiting('Claude Code did not close after /exit. Leave again, or close it in the terminal panel.')
     const state = STATES[entry.status] ?? 'idle'
     if (state === this.state) return
     this.state = state
     this.publish()
+    if (state === 'idle' && this.exiting) void this.exit().catch(() => undefined)
   }
 
   private async verifyPane(): Promise<void> {

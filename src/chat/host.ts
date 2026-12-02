@@ -77,6 +77,8 @@ export class ChatHost implements ChatLink {
     return this.state === 'working' || this.pending.size > 0
   }
 
+  readonly stays = false
+
   status(): ChatStatus {
     return {
       joined: this.state !== 'closed',
@@ -87,6 +89,7 @@ export class ChatHost implements ChatLink {
       asks: [...this.pending.values()].map((pending) => pending.ask),
       error: this.error,
       notice: this.notice,
+      closesOnLeave: true,
     }
   }
 
@@ -158,6 +161,11 @@ export class ChatHost implements ChatLink {
     this.leaving = true
     if (this.state === 'working') this.publishNow()
     else this.close()
+  }
+
+  // A headless Claude ends when the page leaves, once any running turn finishes.
+  async end(): Promise<void> {
+    this.leave()
   }
 
   private readonly ask: CanUseTool = (toolName, input, options) => {

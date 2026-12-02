@@ -47,10 +47,10 @@ export class ChatRegistry {
     return new Set([...this.links.keys(), ...this.starting.keys()])
   }
 
-  summary(id: string): Pick<ChatStatus, 'joined' | 'mode' | 'state' | 'leaving'> | null {
+  summary(id: string): Pick<ChatStatus, 'joined' | 'mode' | 'state' | 'leaving' | 'closesOnLeave'> | null {
     if (!this.links.has(id) && !this.starting.has(id)) return null
-    const { joined, mode, state, leaving } = this.status(id)
-    return { joined, mode, state, leaving }
+    const { joined, mode, state, leaving, closesOnLeave } = this.status(id)
+    return { joined, mode, state, leaving, closesOnLeave }
   }
 
   status(id: string): ChatStatus {
@@ -67,7 +67,22 @@ export class ChatRegistry {
       asks: [],
       error: last?.error ?? '',
       notice: last?.notice ?? '',
-      ...(starting ? { where: 'Starting Claude in tmux-web.', ...starting } : {}),
+      ...(starting ? { where: 'Starting Claude in tmux-web.', closesOnLeave: true, ...starting } : {}),
+    }
+  }
+
+  // Links the page to every Claude running in tmux-web that it is not linked to yet, such as after the companion
+  // restarts, so those sessions show as joined and Leave can close them. It never starts Claude.
+  async adopt(): Promise<void> {
+    if (!(await this.tmuxWeb.panes()).some((pane) => !pane.dead)) return
+    for (const [id, entries] of await openSessions(this.config.registryDir)) {
+      if (this.links.has(id) || this.starting.has(id)) continue
+      for (const entry of entries.filter((item) => item.entrypoint !== VIEWER_ENTRYPOINT && paneOf(item.tmux))) {
+        const server = await this.serverOf(entry)
+        if (!server.terminal) continue
+        await this.connect(id, (options) => new TerminalLink({ ...options, pid: entry.pid, ...server }))
+        break
+      }
     }
   }
 
@@ -179,8 +194,9 @@ export class ChatRegistry {
     return this.status(id)
   }
 
-  leave(id: string): ChatStatus {
-    this.links.get(id)?.leave()
+  // Leave as pressed on the page: Claude in tmux-web or headless ends, a pane in your own tmux is only disconnected.
+  async leave(id: string): Promise<ChatStatus> {
+    await this.links.get(id)?.end()
     return this.status(id)
   }
 
@@ -232,8 +248,9 @@ export class ChatRegistry {
   private sweep(): void {
     const now = Date.now()
     for (const [id, link] of this.links) {
-      if (this.listeners.has(id) || link.busy) continue
+      if (this.listeners.has(id) || link.busy || link.stays) continue
       if (now - link.lastActivity > this.config.chatIdleMs) link.leave()
     }
+    void this.adopt().catch((error) => logError('chat adopt', '', error instanceof Error ? error.message : String(error)))
   }
 }

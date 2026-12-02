@@ -32,6 +32,7 @@ const els = {
   compose: $('compose'),
   message: $('message'),
   chatState: $('chat-state'),
+  leave: $('leave'),
   stop: $('stop'),
   send: $('send'),
   toast: $('toast'),
@@ -64,12 +65,13 @@ const COPY_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
 const JOIN_TITLES = {
   off: 'Join chat',
-  starting: 'Starting Claude Code. Click to go back to reading',
-  idle: 'Chat ready. Click to go back to reading',
-  working: 'Claude is working. Click to go back to reading',
-  waiting: 'Claude is waiting for an answer. Click to go back to reading',
+  starting: 'Starting Claude Code',
+  idle: 'Chat ready',
+  working: 'Claude is working',
+  waiting: 'Claude is waiting for an answer',
   leaving: 'Claude is finishing this turn, then the chat closes',
 }
+const LEAVE_CONFIRM = 'Click again to leave. This closes Claude Code; joining again resumes the session'
 const CHAT_STATES = {
   starting: 'Starting Claude Code',
   idle: 'Ready',
@@ -192,7 +194,7 @@ function sessionRow(s) {
   bar.append(span('fill', ''))
   row.append(link, actions, bar)
   paintRowContext(row, s.context)
-  row.addEventListener('mouseleave', () => disarm(remove))
+  row.addEventListener('mouseleave', () => actions.querySelectorAll('button.armed').forEach(disarm))
   return row
 }
 
@@ -243,11 +245,17 @@ function paintDelete(button, session) {
   button.title = button.disabled ? 'Close or leave this session before deleting it' : 'Delete permanently, without archiving'
 }
 
-function arm(button) {
+// Two-step buttons, such as permanent delete and a leave that closes Claude: the first click arms the button, which
+// turns red and shows a warning, and a second click within a few seconds confirms. What the button showed comes back
+// when it disarms.
+const armedFrom = new WeakMap()
+
+function arm(button, title, html = WARN_ICON) {
+  armedFrom.set(button, { html: button.innerHTML, title: button.title })
   button.classList.add('armed')
   button.dataset.armedAt = String(Date.now())
-  button.innerHTML = WARN_ICON
-  button.title = 'Click again to delete permanently. This cannot be undone'
+  button.innerHTML = html
+  button.title = title
   clearTimeout(Number(button.dataset.timer))
   button.dataset.timer = String(setTimeout(() => disarm(button), ARM_MS))
 }
@@ -257,12 +265,26 @@ function disarm(button) {
   clearTimeout(Number(button.dataset.timer))
   button.classList.remove('armed')
   delete button.dataset.armedAt
-  button.innerHTML = TRASH_ICON
-  button.title = 'Delete permanently, without archiving'
+  const before = armedFrom.get(button)
+  if (before) {
+    button.innerHTML = before.html
+    button.title = before.title
+  }
+}
+
+// True when this click confirms an armed button; otherwise the click arms it, or is ignored right after arming.
+function confirmClick(button, title, html) {
+  if (!button.classList.contains('armed')) {
+    arm(button, title, html)
+    return false
+  }
+  if (Date.now() - Number(button.dataset.armedAt) < ARM_GUARD_MS) return false
+  disarm(button)
+  return true
 }
 
 async function deleteAction(button) {
-  if (!button.classList.contains('armed')) return arm(button)
+  if (!button.classList.contains('armed')) return arm(button, 'Click again to delete permanently. This cannot be undone')
   if (Date.now() - Number(button.dataset.armedAt) < ARM_GUARD_MS) return
   const id = button.dataset.id
   const session = sessions.find((s) => s.id === id)
@@ -304,9 +326,18 @@ function joinState(chat) {
 
 function paintJoin(button, chat) {
   const state = joinState(chat)
-  button.className = `row-action join ${state}`
+  if (state === 'off' || state === 'leaving') disarm(button)
+  const armed = button.classList.contains('armed')
+  button.className = `row-action join ${state}${armed ? ' armed' : ''}`
   button.setAttribute('aria-pressed', String(state !== 'off'))
-  button.title = state !== 'off' && chat.mode === 'terminal' ? `${JOIN_TITLES[state]}. Messages go to your tmux terminal` : JOIN_TITLES[state]
+  if (!armed) button.title = joinTitle(state, chat)
+}
+
+function joinTitle(state, chat) {
+  if (state === 'off' || state === 'leaving') return JOIN_TITLES[state]
+  if (chat.closesOnLeave) return `${JOIN_TITLES[state]}. Click to leave, which closes Claude Code`
+  const where = chat.mode === 'terminal' ? '. Messages go to your tmux terminal' : ''
+  return `${JOIN_TITLES[state]}. Click to go back to reading${where}`
 }
 
 function paintArchive(button, session) {
@@ -315,7 +346,8 @@ function paintArchive(button, session) {
 }
 
 function setRowChat(id, status) {
-  const chat = joinState(status) === 'off' ? null : { joined: status.joined, mode: status.mode, state: status.state, leaving: status.leaving }
+  const chat =
+    joinState(status) === 'off' ? null : { joined: status.joined, mode: status.mode, state: status.state, leaving: status.leaving, closesOnLeave: status.closesOnLeave }
   const session = sessions.find((s) => s.id === id)
   if (session) session.chat = chat
   const selector = (action) => `button.row-action[data-action="${action}"][data-id="${CSS.escape(id)}"]`
@@ -521,7 +553,11 @@ function showChat(status) {
   els.compose.title = chatting || finishing ? '' : 'Click to join this chat'
   prompt.setEnabled(chatting)
   els.send.hidden = !chatting
-  els.chatState.textContent = finishing ? 'Claude is finishing this turn, then the chat closes' : labels[status.state] ?? status.state
+  els.leave.hidden = !chatting
+  if (!chatting) disarm(els.leave)
+  if (!els.leave.classList.contains('armed')) els.leave.title = status.closesOnLeave ? 'Leave this chat. This closes Claude Code' : 'Leave this chat and go back to reading'
+  const closing = status.state === 'working' ? 'Claude is finishing this turn, then the chat closes' : 'Closing Claude Code'
+  els.chatState.textContent = finishing ? closing : labels[status.state] ?? status.state
   els.chatState.className = status.state
   els.chatState.title = status.where ?? ''
   els.stop.hidden = status.state !== 'working'
@@ -651,15 +687,26 @@ async function toggleJoin(button) {
   const state = joinState(status)
   if (state === 'leaving') return
   const active = state !== 'off'
-  if (!active) {
-    location.hash = id
-    open(id)
-    current.focusOnJoin = true
-  }
+  if (active) return leave(id, status, button)
+  location.hash = id
+  open(id)
+  current.focusOnJoin = true
   button.disabled = true
-  const { ok, data } = await api(`/api/sessions/${id}/chat/${active ? 'leave' : 'join'}`)
+  const { ok, data } = await api(`/api/sessions/${id}/chat/join`)
   button.disabled = false
-  if (!ok) return toast(data.error ?? 'Could not change the chat mode')
+  if (!ok) return toast(data.error ?? 'Could not join this session')
+  if (current?.id === id) showChat(data)
+  else setRowChat(id, data)
+}
+
+// Leave from the chat icon on a sidebar row or the Leave button by the message box. When leaving closes Claude, the
+// button asks for a second click first, like permanent delete.
+async function leave(id, status, button, armedHtml) {
+  if (status?.closesOnLeave && !confirmClick(button, LEAVE_CONFIRM, armedHtml)) return
+  button.disabled = true
+  const { ok, data } = await api(`/api/sessions/${id}/chat/leave`)
+  button.disabled = false
+  if (!ok) return toast(data.error ?? 'Could not leave this chat')
   if (current?.id === id) showChat(data)
   else setRowChat(id, data)
 }
@@ -875,6 +922,8 @@ document.addEventListener('click', async (event) => {
 })
 
 els.stop.addEventListener('click', () => current && api(`/api/sessions/${current.id}/chat/interrupt`))
+els.leave.addEventListener('click', () => current && leave(current.id, current.chat, els.leave, 'Click again to leave'))
+els.leave.addEventListener('mouseleave', () => disarm(els.leave))
 els.terminalToggle.addEventListener('click', () => {
   setTerminal(!terminalOpen)
   if (terminalOpen) terminal.focus()

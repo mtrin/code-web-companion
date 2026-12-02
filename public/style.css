@@ -201,6 +201,7 @@ button.row-action.deleting {
 
 button.row-action.armed,
 button.row-action.armed:hover:not(:disabled),
+button.row-action.join.armed,
 button.row-action.deleting {
   color: #ffb3b3;
   border-color: #c14a4a;
@@ -866,6 +867,28 @@ button.copy.done::after {
   margin-right: auto;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* Leave sits right after the chat state, so the space before the other buttons moves to it. */
+#chat-state:has(+ #leave:not([hidden])) {
+  margin-right: 0;
+}
+
+#dock #leave {
+  margin-right: auto;
+  padding: 2px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#dock #leave:hover {
+  color: var(--text);
+}
+
+#dock #leave.armed {
+  color: #ffb3b3;
+  border-color: #c14a4a;
+  background: #4a1d1d;
 }
 
 #chat-state.working::after,
