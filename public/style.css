@@ -14,8 +14,9 @@
   --prompt-border: #333b46;
   --ok: #6cc070;
   --column: 1440px;
-  --sidebar: 300px;
-  --terminal: minmax(480px, 45vw);
+  --sidebar: var(--sidebar-width, 300px);
+  --strip: 48px;
+  --terminal: max(480px, 45vw);
   --mono: "Cascadia Code", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
 }
 
@@ -31,18 +32,146 @@ body {
 
 body {
   display: grid;
-  grid-template-columns: var(--sidebar) 1fr;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr);
   background: var(--bg);
   color: var(--text);
   font: 15px/1.65 "Segoe UI", system-ui, sans-serif;
 }
 
+body.sidebar-folded {
+  --sidebar: var(--strip);
+}
+
+body.sidebar-hidden {
+  --sidebar: 0px;
+}
+
+body.sidebar-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Each in its own column, so a hidden sidebar leaves its 0-wide column empty instead of the main area moving into it. */
 #sidebar {
+  grid-column: 1;
+  position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   height: 100vh;
   background: var(--panel);
   border-right: 1px solid var(--border);
+}
+
+body.sidebar-hidden #sidebar {
+  display: none;
+}
+
+#sidebar-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  z-index: 3;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+#sidebar-handle:hover,
+body.sidebar-resizing #sidebar-handle {
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 4px, transparent 4px);
+}
+
+button.side-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+button.side-icon:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+#sidebar-fold {
+  margin-left: auto;
+}
+
+#sidebar-toggle {
+  align-self: center;
+  margin-left: -20px;
+}
+
+/* Folded, the sidebar is a strip of chat icons, one per session, coloured by its chat state. */
+#sessions .strip {
+  display: none;
+}
+
+body.sidebar-folded #sidebar > header {
+  align-items: center;
+  padding: 12px 0;
+}
+
+body.sidebar-folded .tabs {
+  justify-content: center;
+}
+
+body.sidebar-folded button.tab,
+body.sidebar-folded #filter,
+body.sidebar-folded #version,
+body.sidebar-folded #sessions .t,
+body.sidebar-folded #sessions .m,
+body.sidebar-folded #sessions .badges,
+body.sidebar-folded #sessions .row-actions {
+  display: none;
+}
+
+body.sidebar-folded #sidebar-fold {
+  margin-left: 0;
+  transform: scaleX(-1);
+}
+
+body.sidebar-folded #sessions a {
+  display: grid;
+  place-items: center;
+  padding: 10px 0;
+}
+
+body.sidebar-folded #sessions .strip {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 5px;
+}
+
+body.sidebar-folded #sessions .row[data-chat="starting"] .strip,
+body.sidebar-folded #sessions .row[data-chat="idle"] .strip {
+  color: #9cc8f5;
+  border-color: #3d5d80;
+  background: #1c2a3a;
+}
+
+body.sidebar-folded #sessions .row[data-chat="working"] .strip {
+  color: #8fd0a8;
+  border-color: #3f6a50;
+  background: #1c2e24;
+}
+
+body.sidebar-folded #sessions .row[data-chat="waiting"] .strip {
+  color: #e5c07b;
+  border-color: #8a7330;
+  background: #2a2618;
 }
 
 #sidebar > header {
@@ -280,17 +409,30 @@ button.row-action.deleting {
   color: var(--muted);
 }
 
+/* The header spans the whole frame; under it the chat scrolls on its own, with the terminal panel beside it, so
+   opening the panel narrows only the chat and leaves the header's buttons where they are. */
 #main {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   height: 100vh;
+}
+
+#frame {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+#reading {
+  flex: 1;
+  min-width: 0;
   overflow-y: auto;
 }
 
-body.with-terminal {
-  grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--terminal);
-}
-
 #terminal {
-  height: 100vh;
+  flex: 0 0 var(--terminal);
   min-width: 0;
   background: #181818;
   border-left: 1px solid var(--border);
@@ -357,12 +499,14 @@ body.with-terminal {
   border-bottom-left-radius: 0;
 }
 
+/* One line, so the buttons at its right end stay put when the frame widens or narrows: the folder, then the title,
+   shorten with an ellipsis instead of wrapping. */
 #session-header {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 2;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
   align-items: baseline;
   gap: 14px;
   padding: 10px 32px;
@@ -371,9 +515,24 @@ body.with-terminal {
 }
 
 #title {
+  flex: 0 1 auto;
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
   font-size: 15px;
   font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+#cwd {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#session-header > :not(#title, #cwd) {
+  flex: none;
 }
 
 #cwd,
@@ -439,7 +598,7 @@ body.with-terminal {
 
 .entry {
   margin: 10px 0;
-  scroll-margin-top: calc(var(--sticky-top, 46px) + 10px);
+  scroll-margin-top: 10px;
 }
 
 .entry > header {
@@ -470,7 +629,7 @@ body.with-terminal {
 
 .entry.rollable:not(.rolled) > header {
   position: sticky;
-  top: var(--sticky-top, 46px);
+  top: 0;
   z-index: 1;
   padding: 4px 0;
   background: var(--bg);
@@ -490,7 +649,8 @@ body.with-terminal {
   margin-top: 2px;
 }
 
-button.copy-entry {
+button.copy-entry,
+button.notes-entry {
   display: grid;
   place-items: center;
   width: 22px;
@@ -506,13 +666,22 @@ button.copy-entry {
 
 .entry:hover button.copy-entry,
 button.copy-entry:focus-visible,
-button.copy-entry.done {
+button.copy-entry.done,
+.entry:hover button.notes-entry,
+button.notes-entry:focus-visible,
+button.notes-entry.noted {
   opacity: 1;
 }
 
-button.copy-entry:hover {
+button.copy-entry:hover,
+button.notes-entry:hover {
   color: var(--text);
   border-color: var(--border);
+}
+
+/* A reply with notes waiting keeps its notes icon lit, in the notes chip's colour. */
+button.notes-entry.noted {
+  color: #f28bb0;
 }
 
 button.copy-entry.done {
@@ -602,6 +771,33 @@ button.roll[aria-expanded="true"] svg {
   color: var(--muted);
   font-size: 13px;
   font-style: italic;
+}
+
+/* The part of a notes message that only Claude needs, folded into a faint label in your prompt. */
+button.for-claude {
+  display: block;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 11px var(--mono);
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+button.for-claude:hover,
+button.for-claude:focus-visible,
+button.for-claude[aria-expanded="true"] {
+  opacity: 1;
+}
+
+pre.for-claude-text {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font: 11px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .body h1,
@@ -832,7 +1028,8 @@ button.copy.done::after {
   gap: 8px;
 }
 
-#dock button[hidden] {
+#dock button[hidden],
+#dock button.icon[hidden] {
   display: none;
 }
 
@@ -869,20 +1066,79 @@ button.copy.done::after {
   color: var(--muted);
 }
 
-/* Leave sits right after the chat state, so the space before the other buttons moves to it. */
-#chat-state:has(+ #leave:not([hidden])) {
-  margin-right: 0;
+/* Leave and the notes button stay hidden until the pointer reaches Send, then pop out around it, at the spots placeOrbit
+   in app.js sets. The space left of Send stays free for Leave, so it never covers Stop or the notes chip, and two
+   bands over the gaps keep them open while the pointer moves from Send to an icon. */
+#send-orbit {
+  position: relative;
+  display: inline-flex;
+  margin-left: 36px;
 }
 
-#dock #leave {
-  margin-right: auto;
-  padding: 2px 10px;
-  color: var(--muted);
-  font-size: 12px;
+#dock #send-orbit .orbit {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.6);
+  transition: opacity 0.12s 0.25s, transform 0.12s 0.25s;
 }
 
-#dock #leave:hover {
-  color: var(--text);
+#dock #send-orbit:hover .orbit,
+#dock #send-orbit:focus-within .orbit,
+#dock #send-orbit .orbit.armed {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(var(--x, 0), var(--y, 0));
+  transition-delay: 0s;
+}
+
+#send-orbit:hover::before,
+#send-orbit:hover::after {
+  content: "";
+  position: absolute;
+}
+
+#send-orbit:hover::before {
+  right: 100%;
+  bottom: 0;
+  width: 42px;
+  height: 100%;
+}
+
+#send-orbit:hover::after {
+  right: 0;
+  bottom: 100%;
+  width: 100%;
+  height: 42px;
+}
+
+/* Out of the chat there is no Send, so the notes button takes its place. */
+#send-orbit:has(> #send[hidden]) {
+  margin-left: 0;
+}
+
+#dock #send-orbit:has(> #send[hidden]) .orbit {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+@media (hover: none) {
+  #send-orbit {
+    gap: 8px;
+    margin-left: 0;
+  }
+
+  #dock #send-orbit .orbit {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 
 #dock #leave.armed {
@@ -1072,11 +1328,19 @@ fieldset.question input.other {
     display: none;
   }
 
-  body.with-terminal {
-    grid-template-columns: 1fr;
+  #main {
+    grid-column: 1;
   }
 
-  body.with-terminal #main {
+  #sidebar-toggle {
     display: none;
+  }
+
+  body.with-terminal #reading {
+    display: none;
+  }
+
+  body.with-terminal #terminal {
+    flex: 1;
   }
 }

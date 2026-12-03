@@ -50,7 +50,7 @@
 
 .an-bar {
   position: sticky;
-  top: var(--sticky-top, 46px);
+  top: 0;
   z-index: 2;
   display: flex;
   align-items: center;
@@ -103,6 +103,16 @@
   height: 28px;
   padding: 0;
   color: #c8c8c8;
+}
+
+.annotator button.an-step {
+  padding: 2px 10px;
+  color: var(--an-muted);
+  font-size: 12px;
+}
+
+.annotator button.an-step:hover {
+  color: var(--an-text);
 }
 
 .annotator button.an-newer {
@@ -281,6 +291,12 @@
 .annotator .cm-note {
   background: color-mix(in srgb, var(--note) 13%, transparent);
   border-radius: 2px;
+}
+
+/* What the next click would select. */
+.annotator .cm-next {
+  background: rgb(156 200 245 / 7%);
+  border-bottom: 1px dotted rgb(156 200 245 / 45%);
 }
 
 .annotator .cm-target {

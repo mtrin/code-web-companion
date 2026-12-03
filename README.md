@@ -1,16 +1,20 @@
 # code-web-companion
 
-A local web companion for Claude Code in tmux. It shows every Claude Code session on your machine as a live, readable page, lets you put notes on any sentence of Claude's last reply, and sends your messages straight into the tmux pane where Claude runs.
+A local web companion for Claude Code in tmux. It shows every Claude Code session on your machine as a live, readable page, lets you put notes on any sentence of Claude's replies, and sends your messages straight into the tmux pane where Claude runs.
 
 Everything stays on your machine. The server reads the transcripts Claude Code already writes under `~/.claude/projects`, listens on `localhost` only, and never talks to any outside service.
 
 This is an early personal project. It runs on Linux, on Windows through WSL and on macOS. It reads Claude Code's own files, which are not a public interface, so a Claude Code update can change what it sees. It was last tested with Claude Code 2.1.331 on Linux and 2.1.332 on macOS.
 
+What is planned next is in [ROADMAP.md](ROADMAP.md).
+
 ## What it does
 
 ### Read your sessions
 
-The sidebar lists recent sessions with their titles and working folders. A session opens as a live page: Claude's replies and your prompts are rendered as Markdown, with every line break in a prompt kept, and new entries appear as they land in the transcript. Slash command and shell output show as muted "Output" entries with terminal colour codes removed.
+The sidebar lists recent sessions with their titles and working folders. A session opens as a live page: Claude's replies and your prompts are rendered as Markdown, with every line break in a prompt kept, and new entries appear as they land in the transcript. Each entry shows its date and time, without seconds, and the year when it is not this one. Slash command and shell output show as muted "Output" entries with terminal colour codes removed. A long entry rolls up behind its header, which gives its line count: Claude's replies and your own prompts start open, and output, events and prompts you did not write, such as task notifications, start rolled up.
+
+Drag the sidebar's right edge to set its width, and double-click the edge for the default 300 px. The button at the top of the sidebar folds it to a narrow strip with one chat icon per session, coloured by its chat state as the chat icons on the rows are, with the title on hover. Dragging the edge very narrow folds it too, and dragging the strip out unfolds it. The button at the left of the session header hides the sidebar and shows it again. The width and the choice are kept in the browser. On a narrow window the sidebar is not shown. The session header stays on one line: when space runs short, the working folder and then the title shorten, with the full text on hover.
 
 The page also shows what a terminal session adds around the prompts:
 
@@ -28,9 +32,9 @@ A thin bar along the bottom of each sidebar row fills in proportion to the sessi
 
 ### Put notes on any sentence of a reply
 
-Ctrl+G, or the expand button beside Send, turns Claude's last reply into a notes view where it stands, so you can answer it point by point instead of as a whole. Ctrl+G again, Esc or the collapse button puts the normal reply back. The reply shows rendered by default, with aligned tables and coloured code blocks; the Rendered and Markdown buttons, or Ctrl+M, switch to the Markdown source and back, and notes stay in place across the switch.
+Ctrl+G (⌘G on a Mac), or the notes button by Send, turns Claude's last reply into a notes view where it stands, so you can answer it point by point instead of as a whole. Ctrl+G again, Esc or the collapse button puts the normal reply back. Any other reply opens the same way from the notes icon beside its copy button, and the Older and Newer buttons in the notes view move to the reply before or after it, in place. Each reply keeps its own notes, and a reply with notes waiting keeps its notes icon lit. The title says which reply it is, "Last reply" or the date and time of an earlier one, with the prompt it answered on hover. The reply shows rendered by default, with aligned tables and coloured code blocks; the Rendered and Markdown buttons, or Ctrl+M (⌘M), switch to the Markdown source and back, and notes stay in place across the switch.
 
-A click selects the sentence under the pointer, a second click the word, a third the paragraph, and a fourth starts again at the sentence; dragging selects by character. In a table the steps are cell, word and row; in a code block, line, word and whole block. A selection opens a note box beside it, a small Markdown editor: Enter adds a line, Ctrl+Enter saves, Esc closes. Saved notes are numbered, colour the text they quote, and appear in a list under the reply.
+A click selects the word under the pointer, and each click on the selection grows it one step: the clause, between commas, semicolons, colons, dashes or brackets; the sentence; the paragraph; then the list or quote around it. The click after the largest step starts again at the word, and a step that would select the same text as the one before is skipped. In a table the steps are word, cell, row and table; in a code block, word, line and whole block. Before you click, a faint dotted line under the pointer marks what the click would select. Dragging selects by character. A selection opens a note box beside it, a small Markdown editor: Enter adds a line, Ctrl+Enter (⌘↩) saves, Esc closes. Saved notes are numbered, colour the text they quote, and appear in a list under the reply. The numbers run on across replies, in the order the message sends them.
 
 Notes go out with your message. Send posts the notes first, each with its quote, then a `---` line, then the text of the message box:
 
@@ -52,11 +56,46 @@ Say how.
 Looks good overall.
 ```
 
-Notes are kept in the browser per session until they are sent or dropped.
+Notes on earlier replies go under a header per reply, oldest first, and the notes end with a comment for Claude:
+
+```text
+Notes on 2 of your replies. Each one quotes the part it is about.
+
+Your reply on 3 Dec at 00:12, to "go":
+
+> It keeps prompts as typed. [1]
+
+Which prompts?
+
+Your last reply:
+
+> renders [2]
+
+Say how.
+
+<!-- For Claude:
+Records are in your transcript, /home/you/.claude/projects/-home-you-code/1234abcd-5678-90ab-cdef-1234567890ab.jsonl. Read it only for a reply that is no longer in your context.
+Your reply on 3 Dec at 00:12 answers the first of 2 times I wrote "go".
+[1] is in record fe27e898, the second of 2 times in that record.
+-->
+```
+
+Claude reads the quotes. While a reply is in its context they match its own words, and after compaction they still say what it wrote. The header names an earlier reply by its time and by the prompt it answered, in as many of the prompt's first words as it takes to tell it from your other prompts. The time is for you: the transcript records it, but in a Claude Code 2.1.332 session Claude saw no message times, and the docs mention none.
+
+What only Claude needs goes in the HTML comment at the end of the notes:
+
+- Where the transcript is, and to read it only for a reply that is no longer in Claude's context. Claude can also find it with its own tools, because Claude Code gives its shell the session ID in `CLAUDE_CODE_SESSION_ID` and keeps transcripts at `~/.claude/projects/<project>/<session-id>.jsonl`.
+- For each quote from an earlier reply, the first 8 characters of the ID of the transcript record that holds it. A reply is often several records, one per block of text between tool calls, so Claude goes straight to the right one.
+- Which time a quote appears, when it appears more than once: within its record for an earlier reply, within the reply for the last one.
+- Which time you wrote a prompt, when you wrote the same words more than once.
+
+In your prompt on the page, that comment folds into a faint `for Claude` label: a click shows it, and another hides it. Only the page's own comment folds. An HTML comment you write yourself shows as typed and reaches Claude as written, as it did in a Claude Code 2.1.332 session, and the copy button copies the whole message, comment included.
+
+Notes are kept in the browser per session, for each reply with the reply's text as it was when you noted it and where each of its records starts in that text, until they are sent; sending clears the notes on every reply of the session. Notes kept by an earlier version of the page, on what was then the last reply, carry over. If Claude adds text to a reply after you noted it, a Newer reply button loads the reply as it stands now; when the reply has notes it asks for a second click, because loading drops them.
 
 ### Chat from the page
 
-Every session that is not archived has a Markdown message box at the bottom of the page. A click on it, or the chat icon on a sidebar row, joins the session. The same chat icon, or the Leave button after the chat state under the message box, leaves it; when leaving closes Claude, both ask for a second click first, the way permanent delete does. Ctrl+Enter sends. Drafts are kept in the browser per session, so switching sessions or reloading loses nothing.
+Every session that is not archived has a Markdown message box at the bottom of the page. A click on it, or the chat icon on a sidebar row, joins the session. The same chat icon, or the Leave icon by Send, leaves it; when leaving closes Claude, both ask for a second click first, the way permanent delete does, and a quick double click counts. Leave and the notes button stay hidden until the pointer reaches Send, then pop out around it: Leave to its left, level with its bottom edge, and the notes button above it, flush with its right edge. Out of the chat there is no Send, and the notes button takes its place; on a touch screen, with no pointer to hover, both always show. Ctrl+Enter sends. The page's hints name the keys for your system, such as ⌘↩ and ⌘G on a Mac. Drafts are kept in the browser per session, so switching sessions or reloading loses nothing.
 
 Joining picks one of these routes:
 
@@ -80,7 +119,7 @@ Claude keeps running there until you leave the chat, or until it exits some othe
 
 On macOS, privacy permissions follow the app a process traces back to. For Claude sessions in this server, and every tool they run, that is the service's `node`, not your terminal app, so the permissions you gave your terminal do not apply there. Requests for Files and Folders, Automation, Accessibility, Screen Recording or App Management are made in the name of "node", and macOS names "node" when it blocks one. A permission granted to `node` applies to every node script on the Mac.
 
-For sessions in this server, a Terminal button in the session header opens Claude's real screen in a panel beside the page, fed by tmux control mode (`tmux -C`). Keys typed there go to Claude, Escape included, and the page's own shortcuts do not fire, so the notes view and the terminal stay apart. Approvals, questions and pickers are answered there. The panel opens by itself, with the keyboard in it, when Claude starts waiting for an answer, and the page never moves the keyboard out of it.
+For sessions in this server, a Terminal button in the session header opens Claude's real screen in a panel beside the chat, under the header, fed by tmux control mode (`tmux -C`). The header spans both, so opening the panel leaves its buttons where they are. Opening the panel hides the sidebar to make room, and closing it brings back what was there before, so a sidebar you hid yourself stays hidden. If you show the sidebar while the panel is open, it stays shown, and moving to another session shows it too. A sidebar folded to its strip stays folded. On a narrow window the panel takes the whole frame. Keys typed there go to Claude, Escape included, and the page's own shortcuts do not fire, so the notes view and the terminal stay apart. Approvals, questions and pickers are answered there. The panel opens by itself, with the keyboard in it, when Claude starts waiting for an answer, and the page never moves the keyboard out of it.
 
 The panel and any terminal attached to the same session share one tmux window. As in tmux, the viewer used last sets its size: opening the panel or typing in it gives the window the panel's size, and typing in an attached terminal gives it that terminal's size. tmux does not count keys sent through control mode, so the panel claims the size itself with `switch-client` when you type in it. The panel always draws at the window's real size, which tmux reports to it, because the stream it gets is raw terminal output that only lines up at that size. While a smaller terminal holds the size, the panel shows empty space below.
 
@@ -205,52 +244,19 @@ The server is Node running TypeScript directly through type stripping, so the co
 | `src/archive.ts`                     | Archive and unarchive                                                                                                      |
 | `src/delete.ts`                      | Permanent delete with the citation and location checks                                                                     |
 | `src/security.ts`                    | Host, origin and token checks                                                                                              |
-| `src/version.ts`                     | The running version: package version, git commit and date, uncommitted changes                                            |
+| `src/version.ts`                     | The running version: package version, git commit and date, uncommitted changes                                             |
 | `src/app.ts`                         | HTTP routes                                                                                                                |
 | `public/`                            | Browser page, plain JavaScript and CSS with no build step                                                                  |
 | `public/prompt.js`                   | Markdown editors: the message box and the note box                                                                         |
-| `public/annotate.js`                 | The notes view: click rules, notes, the Rendered and Markdown switch                                                       |
+| `public/annotate.js`                 | The notes view: click steps and their preview, notes per reply, the message they make, the Rendered and Markdown switch    |
+| `public/layout.js`                   | The sidebar: width, folded strip, hidden, and the room the terminal panel makes                                            |
+| `public/keys.js`                     | Shortcut hints for the platform: ⌘ on a Mac, Ctrl elsewhere                                                                |
 | `public/preview.js`                  | Rendered view of the reply over the same Markdown text                                                                     |
 | `public/terminal.js`                 | The terminal panel: xterm.js fed by the output stream, typing sent back                                                    |
 | `web/codemirror.js`                  | CodeMirror modules both editors use, bundled by `npm run build`                                                            |
 | `web/xterm.js`, `web/xterm.css`      | xterm.js and its stylesheet, bundled by `npm run build`                                                                    |
 | `code-web-companion.service`         | Example systemd user unit                                                                                                  |
 | `com.mtrin.code-web-companion.plist` | Example launchd agent for macOS                                                                                            |
-
-## Roadmap
-
-Not built yet, roughly in the order wanted. The direction is a tmux companion for Claude Code: the page reads transcripts and types into the session's tmux pane, and relies less on the Agent SDK over time; the SDK route already runs only with `HEADLESS_CHAT=1`.
-
-A test with a throwaway session in a detached tmux session checked the paste route: bracketed paste, then Enter 200 ms later. Slash commands such as `/rename` and `/context` ran even with Claude Code's own command menu open, because the exact name is the top match. A message ending in `@file` made Claude Code read that file before answering, even with its file picker open. Command runs and their output land in the transcript as `system` records with subtype `local_command`, which the page already shows.
-
-A second test checked the editor route the same way, with Claude Code 2.1.332. Six-line messages, a message after a draft typed in the pane, a message sent while a tool call ran, and `/exit` all arrived as typed text, with no `<pasted_content>` tags; the message sent during the tool call was queued and delivered as Claude Code does for typed messages. Ctrl+G with no message waiting opened the user's own editor, and a session started without the helper still got the paste.
-
-- **Notes on any reply, not only the last.** Let any reply open the notes view in place, store notes per reply, and group them in the sent message under a short header per reply. Older and Newer buttons in the notes view and a notes icon on every reply move between them.
-- **Slash command menu in the message box.** The menu takes the session's skills from the transcript's `skill_listing` attachment, plus a short list of built-in commands that run without a picker: `/compact`, `/context`, `/clear`, `/rename <name>`, `/model <name>`. Commands that open a picker would open it in the terminal, so the menu leaves them out. `/clear` starts a new session ID, so the page would follow it to the new transcript.
-- **Tool activity.** Show each tool call as one collapsed line with its result behind a click, without letting hundreds of calls bury the conversation.
-- **Weekly usage beside the context bar.** Transcripts never record plan limits, but Claude Code passes them to the status line command: `rate_limits.seven_day.used_percentage` and `resets_at`, with `five_hour` beside them. A small status line script would save that JSON for the page. The figure updates only while a terminal session is active, so the page shows its age.
-- **`@` file search in the message box.** A server route lists the files in the session's folder, and the box offers them after `@` with fuzzy matching. The tmux paste carries `@path` unchanged.
-- **Edits to a reply.** An edit mode where typing changes the reply. Notes follow the edits, and each edit goes out as a small `diff` block with Claude's original wording on the minus side. Typing directly in the rendered view comes last.
-- **Search across all chats with Ctrl+K.** A fuzzy search over every session, live and archived, matching prompts and replies as well as titles and folders. Moving through the results previews the matching part of each chat, and Enter opens the session at that spot. Transcripts grow to gigabytes, mostly tool output, so the server keeps an index of prompt and reply text only.
-- **Start a new chat in tmux from the page.** Resuming a closed session in the companion's tmux server is done, and it replaced the headless SDK route as the default. Still to come: a New session button that starts a brand new Claude session in a chosen working folder the same way, and joins it through the paste route.
-- **Headless and tmux chats look different.** The sidebar chat icon, the status beside the message box and the session header each show the mode. The planned choice before going headless became the `HEADLESS_CHAT` setting, off by default.
-- **The page drives tmux.** The page lists tmux sessions and windows with the Claude session running in each, and can bring a window to the front, open, close or rename one. Answering approvals and questions is done through the terminal panel, which shows Claude's real screen, so the page does not need to read Claude Code's screen layout with `tmux capture-pane`.
-- **Rename sessions.** For a session open in a tmux pane, the page pastes `/rename <name>`. Otherwise the server appends the record Claude Code writes for a rename, `{"type":"custom-title","customTitle":"<name>","sessionId":"<id>"}`.
-- **Resize or hide the sidebar.** A drag handle sets its width, and a button and a key hide it. Both are kept in the browser.
-- **Resize the message box.** A drag handle on its top edge sets its height, kept in the browser; a double click restores the default.
-- **Refine the context bar colour.** The bar uses a light blue, `--context` in `public/style.css`, so it stands apart from the darker blue border of the selected row. The exact shade is not settled.
-- **Never lose a chat to Claude Code's cleanup.** By default the server archives a session one day before Claude Code's `cleanupPeriodDays` limit would delete it, skipping open sessions. It checks when the service starts and then every hour, so a computer that was off for a while is covered before the first new session runs the cleanup. A full backup that copies each transcript as it grows is an optional extra.
-- **Compress archived chats, and show them as usual.** Archived transcripts never change, so archiving can compress them with zstd and unarchiving puts back the plain file that `claude --resume` needs. Node's built-in `zlib` reads it, so the page opens a compressed chat like any other.
-- **An install command.** One command that writes the systemd or launchd service with the right paths filled in.
-- **A faster terminal panel.** Typing in the panel feels a little slower than in a terminal app, most visibly at the caret. First measure where the time goes: sending the key, tmux and Claude, and drawing. If drawing dominates, switch xterm.js to its GPU renderer, `@xterm/addon-webgl`, which draws on the GPU the way Ghostty does instead of with page elements.
-- **macOS permissions of its own.** Sessions in the companion's tmux server get their macOS privacy permissions through the service's `node`, so granting one there grants it to every node script. A small app bundle that launchd starts in place of `node` would give the companion its own identity, so its permissions cover only its own sessions.
-- claude project management
-- Fancy tmux commands or workflows started from web like
-  - Temporarily add another project (memories etc) to this project or session
-  - memory management linking, unlinking with a toggle
-- **Fast compaction outside Claude Code.** A compaction that keeps the chat, your prompts and Claude's replies, and drops every tool call and its result. It needs no model, so it can run offline. The first step is to find out how Claude Code's own compaction works.
-- **Selection that grows with each click.** In the notes view, each click grows the selection one step instead of today's selection: up to the comma, up to the period, the sentence, then the paragraph or block. After the largest step the next click starts again from the smallest.
-- **Decode task results.** When a background task or agent finishes, Claude Code records a user message with origin `task-notification`, holding a `<task-notification>` block: task and tool use IDs, the output file, status, a summary such as `Agent "…" finished`, the result, and usage (tokens, tool uses, duration). The page shows that block as raw XML. It would read the fields instead and show one line, such as "Agent "Context file loading and multi-repo" finished · 6 tool uses · 168k tokens · 29 s", with the result behind a click and the IDs, output file and note left out.
 
 ## License
 

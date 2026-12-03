@@ -1,4 +1,6 @@
 import { COLLAPSE_ICON, createAnnotator } from './annotate.js'
+import { hint } from './keys.js'
+import { createLayout } from './layout.js'
 import { createPrompt } from './prompt.js'
 import { createTerminal } from './terminal.js'
 
@@ -23,7 +25,12 @@ const els = {
   status: $('status'),
   entries: $('entries'),
   draft: $('draft'),
-  main: $('main'),
+  reading: $('reading'),
+  sidebar: $('sidebar'),
+  sidebarHandle: $('sidebar-handle'),
+  sidebarToggle: $('sidebar-toggle'),
+  sidebarFold: $('sidebar-fold'),
+  sendOrbit: $('send-orbit'),
   dock: $('dock'),
   asks: $('asks'),
   chatError: $('chat-error'),
@@ -88,6 +95,16 @@ const TERMINAL_STATES = {
 }
 const EXPAND_ICON =
   '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5L9 7M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const LEAVE_ICON =
+  '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9.5 2.5h-6v11h6M7 8h7M11.5 5.5L14 8l-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const SIDEBAR_ICON =
+  '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>'
+const FOLD_ICON =
+  '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8.5 4L4.5 8l4 4M12.5 4l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+// Icons around Send sit on a quarter turn between two lines through its bottom-right corner: 270° runs left along its
+// bottom edge, 0° up its right edge. The first icon sits on the first line, the last on the second, the rest evenly
+// between, along a path that keeps ORBIT_GAP from Send.
+const ORBIT_GAP = 6
 const DRAFT_STORE = 'code-web-companion:draft:'
 
 let token = ''
@@ -102,17 +119,24 @@ let sending = false
 const sources = new WeakMap()
 const annotator = createAnnotator({
   currentId: () => current?.id ?? null,
-  lastReply,
+  replies,
+  describe: describeReply,
+  when,
+  transcript: () => current?.meta?.transcript ?? '',
   send: sendMessage,
   compose: composeMessage,
   collapse,
   expanded: () => expanded,
   changed: paintChip,
+  moved,
   viewport,
-  scroller: () => els.main,
+  scroller: () => els.reading,
 })
 const prompt = createPrompt(els.message, { send: sendMessage, changed: saveDraft })
 const terminal = createTerminal(els.terminal, { post: api })
+els.sidebarToggle.innerHTML = SIDEBAR_ICON
+els.sidebarFold.innerHTML = FOLD_ICON
+const layout = createLayout({ sidebar: els.sidebar, handle: els.sidebarHandle, toggle: els.sidebarToggle, fold: els.sidebarFold })
 let terminalOpen = false
 let lastChatState = ''
 
@@ -126,8 +150,13 @@ function setTerminal(open) {
   document.body.classList.toggle('with-terminal', terminalOpen)
   els.terminal.hidden = !terminalOpen
   els.terminalToggle.classList.toggle('active', terminalOpen)
-  if (terminalOpen) terminal.show(current.chat.terminal)
-  else terminal.hide()
+  if (terminalOpen) {
+    layout.terminalOpened()
+    terminal.show(current.chat.terminal)
+  } else {
+    layout.terminalClosed()
+    terminal.hide()
+  }
 }
 
 async function api(path, body) {
@@ -166,10 +195,15 @@ function sessionRow(s) {
   const row = document.createElement('div')
   row.className = `row${s.id === current?.id ? ' active' : ''}`
   row.dataset.id = s.id
+  row.dataset.chat = joinState(s.chat)
   const link = document.createElement('a')
   link.href = `#${s.id}`
-  const when = s.archivedAt ? `archived ${ago(s.archivedAt)}` : ago(s.updated)
-  link.append(span('t', s.title), span('m', `${s.cwd}  ·  ${when}`))
+  const updated = s.archivedAt ? `archived ${ago(s.archivedAt)}` : ago(s.updated)
+  // On the folded strip a row is only this icon, coloured like the chat icon, with the title on hover.
+  const strip = span('strip', '')
+  strip.innerHTML = CHAT_ICON
+  strip.title = s.title
+  link.append(strip, span('t', s.title), span('m', `${s.cwd}  ·  ${updated}`))
   if (s.open) {
     const badges = span('badges', '')
     badges.append(badge(s.open, `open ${s.open}`, `Open in a terminal (${s.open})`))
@@ -272,13 +306,13 @@ function disarm(button) {
   }
 }
 
-// True when this click confirms an armed button; otherwise the click arms it, or is ignored right after arming.
-function confirmClick(button, title, html) {
+// True when this click confirms an armed button; otherwise the click arms it, or is ignored within `guard` ms of arming.
+function confirmClick(button, title, html, guard = ARM_GUARD_MS) {
   if (!button.classList.contains('armed')) {
     arm(button, title, html)
     return false
   }
-  if (Date.now() - Number(button.dataset.armedAt) < ARM_GUARD_MS) return false
+  if (Date.now() - Number(button.dataset.armedAt) < guard) return false
   disarm(button)
   return true
 }
@@ -351,6 +385,8 @@ function setRowChat(id, status) {
   const session = sessions.find((s) => s.id === id)
   if (session) session.chat = chat
   const selector = (action) => `button.row-action[data-action="${action}"][data-id="${CSS.escape(id)}"]`
+  const row = els.sessions.querySelector(`.row[data-id="${CSS.escape(id)}"]`)
+  if (row) row.dataset.chat = joinState(chat)
   const join = els.sessions.querySelector(selector('join'))
   if (join) paintJoin(join, chat)
   const archive = els.sessions.querySelector(selector('archive'))
@@ -372,6 +408,22 @@ function span(className, text) {
   return el
 }
 
+// A record's date and time as the browser's locale writes them, without seconds; the year only when it is not this one.
+function when(iso) {
+  const date = new Date(iso)
+  const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }
+  return {
+    day: date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...year }),
+    time: date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
+  }
+}
+
+function stamp(iso) {
+  if (!iso) return ''
+  const { day, time } = when(iso)
+  return `${day} ${time}`
+}
+
 function ago(iso) {
   const seconds = Math.max(0, (Date.now() - Date.parse(iso)) / 1000)
   if (seconds < 60) return 'now'
@@ -386,9 +438,11 @@ function selectedId() {
 
 function open(id) {
   if (!id || current?.id === id) return
+  const switching = Boolean(current)
   current?.source.close()
   collapse()
   setTerminal(false)
+  if (switching) layout.sessionSwitched()
   lastChatState = ''
   els.entries.replaceChildren()
   els.context.hidden = true
@@ -420,7 +474,9 @@ function updateHeader(meta) {
   if (!meta) return
   current.meta = meta
   els.title.textContent = meta.title
+  els.title.title = meta.title
   els.cwd.textContent = meta.cwd
+  els.cwd.title = meta.cwd
   document.title = meta.title
   els.openBadge.hidden = !meta.open
   els.openBadge.className = `badge open ${meta.open ?? ''}`
@@ -439,7 +495,7 @@ function replace(entries) {
 }
 
 function nearBottom() {
-  return els.main.scrollHeight - els.main.scrollTop - els.main.clientHeight < STICK_PX
+  return els.reading.scrollHeight - els.reading.scrollTop - els.reading.clientHeight < STICK_PX
 }
 
 function append(entries, jump) {
@@ -455,7 +511,7 @@ function append(entries, jump) {
   }
   els.entries.append(fragment)
   markRollable(added)
-  if (stick) els.main.scrollTop = els.main.scrollHeight
+  if (stick) els.reading.scrollTop = els.reading.scrollHeight
   repliesChanged()
 }
 
@@ -467,18 +523,96 @@ function remove(ids) {
 function repliesChanged() {
   annotator.sync()
   place()
+  paintNoted()
 }
 
-function lastReply(id) {
-  if (!current || current.id !== id) return null
-  const articles = [...els.entries.children]
-  let index = articles.findLastIndex((article) => article.classList.contains('reply'))
-  if (index < 0) return null
-  const parts = []
-  for (; index >= 0 && !articles[index].classList.contains('prompt'); index--) {
-    if (articles[index].classList.contains('reply')) parts.unshift(articles[index])
+// A reply with notes keeps its notes icon lit.
+function paintNoted() {
+  if (!current) return
+  const noted = annotator.noted()
+  for (const button of els.entries.querySelectorAll('button.notes-entry.noted')) button.classList.remove('noted')
+  for (const reply of replies(current.id)) {
+    if (!noted.has(reply.id)) continue
+    for (const id of reply.key.split(' ')) els.entries.querySelector(`article[data-id="${CSS.escape(id)}"] button.notes-entry`)?.classList.add('noted')
   }
-  return { key: parts.map((article) => article.dataset.id).join(' '), text: parts.map((article) => sources.get(article) ?? '').join('\n\n') }
+}
+
+// Claude's replies in the open session, oldest first. A reply is the reply entries between two of your prompts, named
+// by its first entry, which stays the same while the reply grows.
+function replies(id) {
+  if (!current || current.id !== id) return []
+  const groups = []
+  let group = null
+  for (const article of els.entries.querySelectorAll(':scope > article')) {
+    if (article.classList.contains('prompt')) group = null
+    if (!article.classList.contains('reply')) continue
+    if (!group) groups.push((group = { id: article.dataset.id, ts: article.dataset.ts ?? '', parts: [] }))
+    group.parts.push(article)
+  }
+  return groups.map(({ id, ts, parts }) => ({
+    id,
+    ts,
+    key: parts.map((article) => article.dataset.id).join(' '),
+    get text() {
+      return parts.map((article) => sources.get(article) ?? '').join('\n\n')
+    },
+    // Where each entry starts in that text, in the same order as the IDs in the key.
+    get starts() {
+      let at = 0
+      return parts.map((article) => {
+        const start = at
+        at += (sources.get(article) ?? '').length + 2
+        return start
+      })
+    },
+  }))
+}
+
+// The reply an entry belongs to: the first reply entry since the prompt before it.
+function replyOf(article) {
+  let first = article
+  for (let at = article.previousElementSibling; at && !at.classList.contains('prompt'); at = at.previousElementSibling) {
+    if (at.matches('article.reply')) first = at
+  }
+  return first.dataset.id
+}
+
+const PROMPT_WORDS = 5
+const PROMPT_WORDS_MAX = 12
+
+// How a message names one of Claude's replies: its time, and the prompt it answered by its first words, as many as it
+// takes to tell that prompt from your others. When you wrote the same words more than once, nth and of say which time
+// it was.
+function describeReply(id, replyId) {
+  if (!current || current.id !== id) return null
+  const articles = [...els.entries.querySelectorAll(':scope > article')]
+  const index = articles.findIndex((article) => article.dataset.id === replyId)
+  if (index < 0) return null
+  const prompts = articles.filter((article) => article.classList.contains('prompt'))
+  const asked = articles.slice(0, index).findLast((article) => article.classList.contains('prompt'))
+  return { ...when(articles[index].dataset.ts || new Date().toISOString()), to: '', ...(asked ? promptName(asked, prompts) : {}) }
+}
+
+function promptName(asked, prompts) {
+  const wordsOf = (article) => (sources.get(article) ?? '').trim().split(/\s+/).filter(Boolean)
+  const words = wordsOf(asked)
+  const others = prompts.map((article) => [article, wordsOf(article)])
+  let size = Math.min(PROMPT_WORDS, words.length)
+  const clash = (n) =>
+    others.filter(([article, other]) => article !== asked && (n < words.length ? other.slice(0, n).join(' ') === words.slice(0, n).join(' ') : other.join(' ') === words.join(' ')))
+  while (clash(size).length && size < Math.min(PROMPT_WORDS_MAX, words.length)) size++
+  const to = `"${words.slice(0, size).join(' ')}${size < words.length ? '…' : ''}"`
+  const same = clash(size)
+  if (!same.length) return { to }
+  const all = [asked, ...same.map(([article]) => article)]
+  const nth = all.filter((article) => article.compareDocumentPosition(asked) & Node.DOCUMENT_POSITION_FOLLOWING).length + 1
+  return { to, nth, of: all.length }
+}
+
+// Moving between replies in the notes view puts the view on the new reply and its top in sight.
+function moved() {
+  place()
+  annotator.panel.scrollIntoView({ block: 'start' })
 }
 
 function entryElement(entry) {
@@ -486,6 +620,7 @@ function entryElement(entry) {
   article.className = `entry ${entry.kind}`
   article.dataset.id = entry.id
   article.dataset.lines = entry.lines
+  article.dataset.ts = entry.ts ?? ''
   if (entry.kind === 'event') return eventElement(article, entry)
   const header = document.createElement('header')
   const copy = document.createElement('button')
@@ -493,22 +628,54 @@ function entryElement(entry) {
   copy.className = 'copy-entry'
   copy.title = 'Copy as Markdown'
   copy.innerHTML = COPY_ICON
-  header.append(span('who', entry.label), span('when', entry.ts ? new Date(entry.ts).toLocaleTimeString() : ''))
+  if (entry.kind === 'prompt' && entry.label.startsWith('You')) article.classList.add('own')
+  header.append(span('who', entry.label), span('when', stamp(entry.ts)))
   const body = document.createElement('div')
   body.className = 'body'
   body.innerHTML = entry.html
+  if (article.classList.contains('own')) foldForClaude(body, entry.markdown)
   const footer = document.createElement('footer')
   footer.append(copy)
+  if (entry.kind === 'reply') {
+    const notes = document.createElement('button')
+    notes.type = 'button'
+    notes.className = 'notes-entry'
+    notes.title = 'Take notes on this reply, where it stands'
+    notes.innerHTML = EXPAND_ICON
+    footer.append(notes)
+  }
   article.append(header, body, footer)
   sources.set(article, entry.markdown ?? '')
   return article
+}
+
+// A notes message ends its notes with a comment only Claude needs: record IDs, the transcript, and which copy of a
+// repeated quote or prompt you mean. Your prompt shows that comment as a faint label that opens it on a click. Only the
+// page's own comment folds this way; one you write yourself shows as typed, and the copy button copies everything.
+const FOR_CLAUDE = /^Notes on [\s\S]*?\n\n(<!-- For Claude:\n[\s\S]*?\n-->)(?:\n\n---\n\n|$)/
+
+function foldForClaude(body, source) {
+  const comment = FOR_CLAUDE.exec(source ?? '')?.[1]
+  const shown = comment && [...body.querySelectorAll(':scope > p')].find((p) => p.textContent.startsWith('<!-- For Claude:'))
+  if (!shown) return
+  const label = document.createElement('button')
+  label.type = 'button'
+  label.className = 'for-claude'
+  label.textContent = 'for Claude'
+  label.title = 'What these notes tell Claude besides the quotes'
+  label.setAttribute('aria-expanded', 'false')
+  const text = document.createElement('pre')
+  text.className = 'for-claude-text'
+  text.hidden = true
+  text.textContent = comment
+  shown.replaceWith(label, text)
 }
 
 function eventElement(article, entry) {
   const body = document.createElement('div')
   body.className = 'body'
   body.innerHTML = entry.html
-  if (entry.ts) body.append(span('when', new Date(entry.ts).toLocaleTimeString()))
+  if (entry.ts) body.append(span('when', stamp(entry.ts)))
   article.append(body)
   sources.set(article, entry.markdown ?? '')
   return article
@@ -517,7 +684,8 @@ function eventElement(article, entry) {
 function markRollable(articles) {
   const big = articles.filter((article) => article.querySelector(':scope > .body').scrollHeight > ROLLABLE_PX)
   for (const article of big) {
-    const rolled = !article.classList.contains('reply')
+    // Claude's replies and your own prompts start open; tool output, events and other prompts start rolled up.
+    const rolled = !article.classList.contains('reply') && !article.classList.contains('own')
     article.classList.add('rollable')
     article.classList.toggle('rolled', rolled)
     const button = document.createElement('button')
@@ -556,6 +724,7 @@ function showChat(status) {
   els.leave.hidden = !chatting
   if (!chatting) disarm(els.leave)
   if (!els.leave.classList.contains('armed')) els.leave.title = status.closesOnLeave ? 'Leave this chat. This closes Claude Code' : 'Leave this chat and go back to reading'
+  placeOrbit()
   const closing = status.state === 'working' ? 'Claude is finishing this turn, then the chat closes' : 'Closing Claude Code'
   els.chatState.textContent = finishing ? closing : labels[status.state] ?? status.state
   els.chatState.className = status.state
@@ -572,11 +741,25 @@ function showChat(status) {
   els.draft.textContent = status.draft
   renderAsks(status.asks)
   paintTerminal(status)
-  if (stick) els.main.scrollTop = els.main.scrollHeight
+  if (stick) els.reading.scrollTop = els.reading.scrollHeight
   if (chatting && current?.focusOnJoin) {
     current.focusOnJoin = false
     focusPrompt()
   }
+}
+
+// Each icon's bottom-right corner goes on the path from (-left, 0), beside Send and level with its bottom, up Send's
+// left side and along its top to (0, -up), above Send and flush with its right edge.
+function placeOrbit() {
+  if (els.send.hidden || !els.send.offsetWidth) return
+  const icons = [els.leave, els.expand].filter((icon) => !icon.hidden)
+  const left = els.send.offsetWidth + ORBIT_GAP
+  const up = els.send.offsetHeight + ORBIT_GAP
+  icons.forEach((icon, index) => {
+    const along = (icons.length === 1 ? 1 : index / (icons.length - 1)) * (up + left)
+    icon.style.setProperty('--x', `${along <= up ? -left : along - up - left}px`)
+    icon.style.setProperty('--y', `${along <= up ? -along : -up}px`)
+  })
 }
 
 // The Terminal button shows for chats in tmux-web. The panel opens by itself when Claude starts waiting for an answer.
@@ -699,10 +882,10 @@ async function toggleJoin(button) {
   else setRowChat(id, data)
 }
 
-// Leave from the chat icon on a sidebar row or the Leave button by the message box. When leaving closes Claude, the
-// button asks for a second click first, like permanent delete.
-async function leave(id, status, button, armedHtml) {
-  if (status?.closesOnLeave && !confirmClick(button, LEAVE_CONFIRM, armedHtml)) return
+// Leave from the chat icon on a sidebar row or the Leave icon by Send. When leaving closes Claude, the button asks for a
+// second click first, like permanent delete; unlike delete, a quick double click counts.
+async function leave(id, status, button) {
+  if (status?.closesOnLeave && !confirmClick(button, LEAVE_CONFIRM, WARN_ICON, 0)) return
   button.disabled = true
   const { ok, data } = await api(`/api/sessions/${id}/chat/leave`)
   button.disabled = false
@@ -764,19 +947,20 @@ function paintChip() {
   const count = current ? annotator.count(current.id) : 0
   els.notesChip.hidden = !count || expanded
   els.notesChip.textContent = `${count} note${count === 1 ? '' : 's'}`
-  els.notesChip.title = 'Notes on the last reply. They go out with your message. Click to see them'
+  els.notesChip.title = "Notes on Claude's replies. They go out with your message. Click to see them"
+  paintNoted()
 }
 
 function paintExpand() {
   els.expand.innerHTML = expanded ? COLLAPSE_ICON : EXPAND_ICON
-  els.expand.title = expanded ? 'Back to reading. Ctrl+G or Esc' : 'Take notes on the last reply, where it stands. Ctrl+G'
+  els.expand.title = expanded ? `Back to reading. ${hint('Mod+G')} or Esc` : `Take notes on the last reply, where it stands. ${hint('Mod+G')}`
   els.expand.setAttribute('aria-pressed', String(expanded))
 }
 
 function viewport() {
-  const main = els.main.getBoundingClientRect()
-  const bottom = els.dock.hidden ? main.bottom : Math.min(main.bottom, els.dock.getBoundingClientRect().top)
-  return { left: main.left, right: main.right, top: els.header.getBoundingClientRect().bottom, bottom }
+  const area = els.reading.getBoundingClientRect()
+  const bottom = els.dock.hidden ? area.bottom : Math.min(area.bottom, els.dock.getBoundingClientRect().top)
+  return { left: area.left, right: area.right, top: area.top, bottom }
 }
 
 function shownArticles() {
@@ -797,11 +981,11 @@ function place() {
 }
 
 function atBottom() {
-  return els.main.scrollHeight - els.main.scrollTop - els.main.clientHeight < 4
+  return els.reading.scrollHeight - els.reading.scrollTop - els.reading.clientHeight < 4
 }
 
 function stickToBottom() {
-  els.main.scrollTop = els.main.scrollHeight
+  els.reading.scrollTop = els.reading.scrollHeight
   pinned = true
 }
 
@@ -810,16 +994,21 @@ function unplace() {
   annotator.panel.remove()
 }
 
-function expand() {
-  if (!current || expanded || current.meta?.archivedAt) return
+// Opens the notes view where the reply stands: the last reply, or the one whose notes icon was clicked, also while the
+// view is open on another reply.
+function expand(target) {
+  if (!current || current.meta?.archivedAt) return
+  const opening = !expanded
+  if (!opening && !target) return
   expanded = true
-  annotator.open()
-  const stick = nearBottom()
+  annotator.open(target)
+  const stick = opening && annotator.onLast() && nearBottom()
   const anchor = shownArticles()[0]
   const before = anchor?.getBoundingClientRect().top
   place()
   if (stick) stickToBottom()
-  else if (anchor) els.main.scrollTop += annotator.panel.getBoundingClientRect().top - before
+  else if (anchor) els.reading.scrollTop += annotator.panel.getBoundingClientRect().top - before
+  if (!opening) return
   paintExpand()
   paintChip()
   if (isChatting(current.chat)) focusPrompt()
@@ -834,7 +1023,7 @@ function collapse() {
   const first = els.entries.querySelector(':scope > article.morphed')
   unplace()
   if (stick) stickToBottom()
-  else if (first && anchor !== null) els.main.scrollTop += first.getBoundingClientRect().top - anchor
+  else if (first && anchor !== null) els.reading.scrollTop += first.getBoundingClientRect().top - anchor
   paintExpand()
   paintChip()
   focusPrompt()
@@ -901,6 +1090,14 @@ document.addEventListener('click', async (event) => {
     await copyText(sources.get(copyEntry.closest('article')) ?? '')
     return flash(copyEntry)
   }
+  const notesEntry = event.target.closest('button.notes-entry')
+  if (notesEntry) return expand(replyOf(notesEntry.closest('article')))
+  const forClaude = event.target.closest('button.for-claude')
+  if (forClaude) {
+    const text = forClaude.nextElementSibling
+    text.hidden = !text.hidden
+    return forClaude.setAttribute('aria-expanded', String(!text.hidden))
+  }
   const header = event.target.closest('.entry.rollable > header')
   if (header) return toggleRoll(header.parentElement)
   const preview = event.target.closest('.entry.rolled > .body')
@@ -922,8 +1119,10 @@ document.addEventListener('click', async (event) => {
 })
 
 els.stop.addEventListener('click', () => current && api(`/api/sessions/${current.id}/chat/interrupt`))
-els.leave.addEventListener('click', () => current && leave(current.id, current.chat, els.leave, 'Click again to leave'))
-els.leave.addEventListener('mouseleave', () => disarm(els.leave))
+els.leave.innerHTML = LEAVE_ICON
+els.leave.addEventListener('click', () => current && leave(current.id, current.chat, els.leave))
+els.sendOrbit.addEventListener('mouseleave', () => disarm(els.leave))
+window.addEventListener('resize', placeOrbit)
 els.terminalToggle.addEventListener('click', () => {
   setTerminal(!terminalOpen)
   if (terminalOpen) terminal.focus()
@@ -942,7 +1141,7 @@ els.compose.addEventListener('click', (event) => {
   if (els.compose.classList.contains('off') && !event.target.closest('button')) joinCurrent()
 })
 els.expand.addEventListener('click', () => (expanded ? collapse() : expand()))
-els.notesChip.addEventListener('click', expand)
+els.notesChip.addEventListener('click', () => expand())
 document.addEventListener('keydown', (event) => {
   if (event.key.toLowerCase() === 'g' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
     if (!current) return
@@ -967,11 +1166,8 @@ async function showVersion() {
   footer.title = `code-web-companion ${info.version}${info.commit ? `, commit ${info.commit} from ${info.date}` : ''}${info.changed ? ', with uncommitted changes' : ''}`
 }
 
-new ResizeObserver(() => {
-  document.documentElement.style.setProperty('--sticky-top', `${$('session-header').offsetHeight}px`)
-}).observe($('session-header'))
-els.main.addEventListener('scroll', () => (pinned = atBottom()), { passive: true })
-new ResizeObserver(() => expanded && pinned && (els.main.scrollTop = els.main.scrollHeight)).observe(annotator.panel)
+els.reading.addEventListener('scroll', () => (pinned = atBottom()), { passive: true })
+new ResizeObserver(() => expanded && pinned && (els.reading.scrollTop = els.reading.scrollHeight)).observe(annotator.panel)
 
 els.filter.addEventListener('input', renderSessions)
 window.addEventListener('hashchange', () => open(selectedId()))
