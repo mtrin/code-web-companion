@@ -49,6 +49,7 @@ export async function createApp(config: Config): Promise<Viewer> {
       cwd: config.hostHome && meta.cwd.startsWith(config.hostHome) ? `~${meta.cwd.slice(config.hostHome.length)}` : meta.cwd,
       updated: new Date(meta.mtimeMs).toISOString(),
       size: meta.size,
+      transcript: meta.path,
       archivedAt: meta.archivedAt ?? null,
       open: elsewhere.length ? (elsewhere.find((entry) => entry.status !== 'idle') ?? elsewhere[0])?.status ?? 'idle' : null,
       chat: chats.summary(meta.id),

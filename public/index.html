@@ -16,14 +16,17 @@
         <div class="tabs" role="tablist">
           <button type="button" class="tab active" data-view="live" role="tab">Sessions</button>
           <button type="button" class="tab" data-view="archived" role="tab">Archived</button>
+          <button id="sidebar-fold" type="button" class="side-icon"></button>
         </div>
         <input id="filter" type="search" placeholder="Filter by title or folder" autocomplete="off" />
       </header>
       <nav id="sessions"></nav>
       <footer id="version"></footer>
+      <div id="sidebar-handle" title="Drag to resize. Double-click for the default width"></div>
     </aside>
     <main id="main">
       <header id="session-header">
+        <button id="sidebar-toggle" type="button" class="side-icon"></button>
         <h1 id="title">Loading</h1>
         <span id="cwd"></span>
         <span id="open-badge" hidden></span>
@@ -34,26 +37,32 @@
           <button id="chat-attach" type="button" hidden aria-label="Copy the command that attaches a terminal to this session"></button>
         </span>
       </header>
-      <section id="entries"></section>
-      <div id="draft" hidden></div>
-      <section id="dock" hidden>
-        <div id="asks"></div>
-        <div id="chat-notice" hidden></div>
-        <div id="chat-error" hidden></div>
-        <form id="compose" class="off">
-          <div id="message"></div>
-          <div class="compose-bar">
-            <span id="chat-state"></span>
-            <button id="leave" type="button" hidden>Leave</button>
-            <button id="notes-chip" type="button" hidden></button>
-            <button id="stop" type="button" hidden>Stop</button>
-            <button id="expand" type="button" class="icon"></button>
-            <button id="send" type="submit" class="primary" hidden>Send</button>
-          </div>
-        </form>
-      </section>
+      <div id="frame">
+        <div id="reading">
+          <section id="entries"></section>
+          <div id="draft" hidden></div>
+          <section id="dock" hidden>
+            <div id="asks"></div>
+            <div id="chat-notice" hidden></div>
+            <div id="chat-error" hidden></div>
+            <form id="compose" class="off">
+              <div id="message"></div>
+              <div class="compose-bar">
+                <span id="chat-state"></span>
+                <button id="notes-chip" type="button" hidden></button>
+                <button id="stop" type="button" hidden>Stop</button>
+                <span id="send-orbit">
+                  <button id="leave" type="button" class="icon orbit" hidden aria-label="Leave"></button>
+                  <button id="expand" type="button" class="icon orbit"></button>
+                  <button id="send" type="submit" class="primary" hidden>Send</button>
+                </span>
+              </div>
+            </form>
+          </section>
+        </div>
+        <section id="terminal" hidden></section>
+      </div>
     </main>
-    <section id="terminal" hidden></section>
     <div id="toast" hidden><span id="toast-text"></span><button id="toast-action" type="button" hidden></button></div>
   </body>
 </html>

@@ -19,6 +19,7 @@ import {
   syntaxTree,
   tooltips,
 } from '/vendor/codemirror.js'
+import { hint } from './keys.js'
 import { renderedMarkdown } from './preview.js'
 import { HIGHLIGHT, createNoteEditor } from './prompt.js'
 
@@ -33,6 +34,9 @@ const MARKERS = /^\s*(?:>\s*)*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?/
 const FENCE = /^\s*(```|~~~)/
 const STRAY_CLOSE = /^[*_~]+(?=\s)/
 const STRAY_OPEN = /^[*_~]+(?=\s|$)/
+const CLAUSE = /[,;:](?=\s)|\s[—–]\s|[()]/g
+const LITERAL = new Set(['InlineCode', 'Link', 'Image', 'Autolink', 'URL'])
+const BLOCKS = new Set(['BulletList', 'OrderedList', 'Blockquote'])
 const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' })
 const words = new Intl.Segmenter(undefined, { granularity: 'word' })
 
@@ -104,7 +108,37 @@ function codeLevels(state, node, pos) {
   const line = state.doc.lineAt(pos)
   const body = node.getChild('CodeText') ?? node
   const block = trimmed(state, body.from, body.to)
-  return [FENCE.test(line.text) ? block : trimmed(state, line.from, line.to), wordAt(state, pos), block]
+  return FENCE.test(line.text) ? [block] : [wordAt(state, pos), trimmed(state, line.from, line.to), block]
+}
+
+// The part of a sentence between its commas, semicolons, colons, dashes or brackets. Those inside inline code, links
+// and URLs do not count.
+function clauseUnit(state, sentence, pos) {
+  if (!sentence) return null
+  const tree = treeOf(state)
+  const text = state.sliceDoc(sentence.from, sentence.to)
+  let start = 0
+  let end = text.length
+  for (const match of text.matchAll(CLAUSE)) {
+    const at = sentence.from + match.index
+    if (literal(tree, at)) continue
+    if (at + match[0].length <= pos) start = match.index + match[0].length
+    else if (at >= pos) {
+      end = match.index
+      break
+    }
+  }
+  return trimmed(state, sentence.from + start, sentence.from + end)
+}
+
+function literal(tree, pos) {
+  for (let node = tree.resolveInner(pos, 1); node; node = node.parent) if (LITERAL.has(node.name)) return true
+  return false
+}
+
+function blockAround(node) {
+  for (let parent = node.parent; parent; parent = parent.parent) if (BLOCKS.has(parent.name)) return parent
+  return null
 }
 
 function headingUnit(state, node) {
@@ -125,6 +159,8 @@ function sentenceUnit(state, from, to, pos) {
   return trimmed(state, start + lead, end + tail)
 }
 
+// The steps clicks go through at pos, smallest first: the word, clause, sentence and paragraph, then the list or quote
+// around it. A table goes word, cell, row, table; code goes word, line, block.
 function levelsAt(state, pos) {
   const tree = treeOf(state)
   for (const side of [1, -1]) {
@@ -132,19 +168,36 @@ function levelsAt(state, pos) {
       if (CODE.has(node.name)) return codeLevels(state, node, pos)
       if (node.name === 'TableCell') {
         const row = node.parent ?? node
-        return [trimmed(state, node.from, node.to), wordAt(state, pos), trimmed(state, row.from, row.to)]
+        const table = row.parent ?? row
+        return [wordAt(state, pos), trimmed(state, node.from, node.to), trimmed(state, row.from, row.to), trimmed(state, table.from, table.to)]
       }
-      if (HEADING.test(node.name)) {
-        const heading = headingUnit(state, node)
-        return [heading, wordAt(state, pos), heading]
-      }
+      if (HEADING.test(node.name)) return [wordAt(state, pos), headingUnit(state, node)]
       if (node.name === 'Paragraph') {
-        return [sentenceUnit(state, node.from, node.to, pos), wordAt(state, pos), trimmed(state, node.from, node.to)]
+        const sentence = sentenceUnit(state, node.from, node.to, pos)
+        const block = blockAround(node)
+        return [
+          wordAt(state, pos),
+          clauseUnit(state, sentence, pos),
+          sentence,
+          trimmed(state, node.from, node.to),
+          block && trimmed(state, block.from, block.to),
+        ]
       }
     }
   }
-  const line = lineUnit(state, pos)
-  return [line, wordAt(state, pos), line]
+  return [wordAt(state, pos), lineUnit(state, pos)]
+}
+
+// Each step holds the one before it and is bigger; a step that is not, such as a clause that is the whole sentence, is
+// left out.
+function ladderAt(state, pos) {
+  const steps = []
+  for (const unit of levelsAt(state, pos)) {
+    const last = steps.at(-1)
+    if (!unit || (last && !(unit.from <= last.from && unit.to >= last.to && unit.to - unit.from > last.to - last.from))) continue
+    steps.push(unit)
+  }
+  return steps
 }
 
 function wordAt(state, pos) {
@@ -161,17 +214,19 @@ function wordAt(state, pos) {
   return segment ? { from: line.from + segment.index, to: line.from + segment.index + segment.segment.length } : null
 }
 
+// A click on a step already selected moves to the next step, and after the last starts again at the first; any other
+// click selects the first step.
 function pickUnit(state, pos) {
-  const levels = levelsAt(state, pos).filter(Boolean)
+  const steps = ladderAt(state, pos)
   const { from, to, empty } = state.selection.main
-  const same = (unit) => unit.from === from && unit.to === to
-  const index = !empty && pos >= from && pos <= to ? levels.findIndex(same) : -1
-  if (index < 0) return levels[0] ?? null
-  for (let step = 1; step < levels.length; step++) {
-    const next = levels[(index + step) % levels.length]
-    if (!same(next)) return next
-  }
-  return levels[index]
+  const index = !empty && pos >= from && pos <= to ? steps.findIndex((unit) => unit.from === from && unit.to === to) : -1
+  return steps[index < 0 ? 0 : (index + 1) % steps.length] ?? null
+}
+
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth']
+
+export function ordinal(n) {
+  return ORDINALS[n - 1] ?? `${n}th`
 }
 
 const clickRules = EditorView.mouseSelectionStyle.of((view, event) => {
@@ -196,13 +251,67 @@ function element(tag, className, html) {
   return el
 }
 
-function restore(id) {
+// Notes are kept per session, and in it per reply: the reply's text as it was when you noted it, the parts it was
+// made of, and each note's range in that text. A reply is named by its first part, which stays the same as it grows.
+function readStore(id) {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE + id) ?? 'null')
-    return saved?.notes?.length && typeof saved.text === 'string' ? saved : null
-  } catch {
-    return null
+    if (saved?.v === 2 && saved.replies && typeof saved.replies === 'object') return saved
+    // Kept before notes on any reply: one record, for what was then the last reply.
+    if (saved?.notes?.length && typeof saved.text === 'string' && saved.key) {
+      return { v: 2, replies: { [saved.key.split(' ')[0]]: { key: saved.key, text: saved.text, ts: '', notes: saved.notes } } }
+    }
+  } catch {}
+  return { v: 2, replies: {} }
+}
+
+function noteCount(store) {
+  return Object.values(store.replies).reduce((sum, saved) => sum + (saved.notes?.length ?? 0), 0)
+}
+
+// Which time the quoted text appears between start and end, and how many times in all, when it appears more than once.
+function repeats(text, note, start = 0, end = text.length) {
+  const quoted = text.slice(note.from, note.to)
+  const within = text.slice(start, end)
+  let total = 0
+  let before = 0
+  for (let at = within.indexOf(quoted); at >= 0; at = within.indexOf(quoted, at + 1)) {
+    total++
+    if (start + at < note.from) before++
   }
+  return total > 1 ? `the ${ordinal(before + 1)} of ${total} times` : ''
+}
+
+// The transcript record a note's quote comes from, from the entries the reply was made of when the note was saved.
+function recordOf(saved, note) {
+  const ids = saved.key ? saved.key.split(' ') : []
+  const starts = saved.starts
+  if (!Array.isArray(starts) || !ids.length || starts.length !== ids.length) return null
+  let index = 0
+  while (index + 1 < starts.length && starts[index + 1] <= note.from) index++
+  return { id: ids[index].split(':')[0].slice(0, 8), start: starts[index], end: index + 1 < starts.length ? starts[index + 1] - 2 : saved.text.length }
+}
+
+// What Claude needs to find a quote that you can do without: its record for an older reply, and which copy of it you
+// mean when it repeats.
+function findNote(saved, note, number, older) {
+  const record = older ? recordOf(saved, note) : null
+  if (record) {
+    const which = repeats(saved.text, note, record.start, record.end)
+    return `[${number}] is in record ${record.id}${which ? `, ${which} in that record` : ''}.`
+  }
+  const which = repeats(saved.text, note)
+  return which ? `[${number}] is ${which} in its reply.` : ''
+}
+
+function quoteItem(text, note, number) {
+  const quote = text
+    .slice(note.from, note.to)
+    .replace(/\n+$/, '')
+    .split('\n')
+    .map((line) => `> ${line}`.trimEnd())
+  quote[quote.length - 1] += ` [${number}]`
+  return [quote.join('\n'), note.text.trim()].filter(Boolean).join('\n\n')
 }
 
 export function createAnnotator(host) {
@@ -210,15 +319,17 @@ export function createAnnotator(host) {
     'section',
     'annotator',
     `<header class="an-bar">
+      <button type="button" class="an-step" data-act="older" title="Notes on the reply before this one" hidden>Older</button>
       <span class="an-title">Last reply</span>
+      <button type="button" class="an-step" data-act="next" title="Notes on the reply after this one" hidden>Newer</button>
       <span class="an-status"></span>
       <button type="button" class="an-newer" data-act="newer" hidden></button>
       <span class="an-look" role="group" aria-label="How the reply is shown">
-        <button type="button" data-look="rendered" title="Show the reply formatted. Ctrl+M switches">Rendered</button>
-        <button type="button" data-look="source" title="Show the reply as Markdown text. Ctrl+M switches">Markdown</button>
+        <button type="button" data-look="rendered" title="Show the reply formatted. ${hint('Mod+M')} switches">Rendered</button>
+        <button type="button" data-look="source" title="Show the reply as Markdown text. ${hint('Mod+M')} switches">Markdown</button>
       </span>
       <button type="button" data-act="copy" title="Copy your message and these notes as one Markdown message">Copy</button>
-      <button type="button" class="an-icon" data-act="collapse" title="Back to reading. Ctrl+G or Esc">${COLLAPSE_ICON}</button>
+      <button type="button" class="an-icon" data-act="collapse" title="Back to reading. ${hint('Mod+G')} or Esc">${COLLAPSE_ICON}</button>
     </header>
     <div class="an-editor"></div>
     <ol class="an-notes" hidden></ol>`,
@@ -228,7 +339,7 @@ export function createAnnotator(host) {
     'note-body',
     `<div class="note-editor"></div>
     <div class="pop-bar">
-      <span class="pop-hint">Ctrl+Enter saves, Esc closes</span>
+      <span class="pop-hint">${hint('Mod+Enter')} saves, Esc closes</span>
       <button type="button" data-act="remove">Remove</button>
       <button type="button" class="primary" data-act="save">Save</button>
     </div>`,
@@ -236,6 +347,9 @@ export function createAnnotator(host) {
   const part = (selector) => panel.querySelector(selector)
   const parts = {
     bar: part('.an-bar'),
+    title: part('.an-title'),
+    older: part('[data-act="older"]'),
+    next: part('[data-act="next"]'),
     status: part('.an-status'),
     newer: part('.an-newer'),
     editor: part('.an-editor'),
@@ -246,17 +360,37 @@ export function createAnnotator(host) {
   const saveButton = pop.querySelector('[data-act="save"]')
 
   let session = null
+  let store = { v: 2, replies: {} }
+  let replyId = ''
+  let following = true
   let reply = null
+  let base = 0
   let view = null
   let newer = null
   let message = null
   let armTimer = 0
+  let pointer = null
+  let previewFrame = 0
   let rendered = localStorage.getItem(LOOK_STORE) !== 'source'
 
   const look = new Compartment()
   const lookFor = () => (rendered ? renderedMarkdown : syntaxHighlighting(HIGHLIGHT))
   const setNotes = StateEffect.define()
   const setTarget = StateEffect.define()
+  const setPreview = StateEffect.define()
+
+  // What the next click would select under the pointer, shown faintly before you click.
+  const previewField = StateField.define({
+    create: () => null,
+    update(preview, tr) {
+      for (const effect of tr.effects) if (effect.is(setPreview)) preview = effect.value
+      return preview && tr.docChanged ? null : preview
+    },
+    provide: (field) =>
+      EditorView.decorations.from(field, (preview) =>
+        preview ? Decoration.set([Decoration.mark({ class: 'cm-next' }).range(preview.from, preview.to)]) : Decoration.none,
+      ),
+  })
 
   const notesField = StateField.define({
     create: () => [],
@@ -299,20 +433,46 @@ export function createAnnotator(host) {
         event.preventDefault()
         return true
       },
+      mousemove(event) {
+        pointer = event.buttons || event.target.closest('.cm-tooltip') ? null : { x: event.clientX, y: event.clientY }
+        schedulePreview()
+      },
+      mouseleave() {
+        pointer = null
+        schedulePreview()
+      },
     }),
     EditorView.updateListener.of(onUpdate),
     targetField,
+    previewField,
     THEME,
   ]
 
+  // Notes are numbered across every reply in the session, in the order the message sends them, so the badge you see
+  // is the number Claude reads.
   function noteMarks(notes) {
     const ranges = []
     notes.forEach((note, index) => {
-      const color = `c${index % COLORS}`
+      const color = `c${(base + index) % COLORS}`
       ranges.push(Decoration.mark({ class: `cm-note ${color}` }).range(note.from, note.to))
-      ranges.push(Decoration.widget({ widget: new Badge(index + 1, note.id, color), side: -1 }).range(note.to))
+      ranges.push(Decoration.widget({ widget: new Badge(base + index + 1, note.id, color), side: -1 }).range(note.to))
     })
     return Decoration.set(ranges, true)
+  }
+
+  function schedulePreview() {
+    if (previewFrame) return
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = 0
+      if (!view) return
+      const pos = pointer ? view.posAtCoords(pointer) : null
+      const unit = pos === null ? null : pickUnit(view.state, pos)
+      const { from, to } = view.state.selection.main
+      const next = unit && !(unit.from === from && unit.to === to) ? unit : null
+      const shown = view.state.field(previewField)
+      if (shown?.from === next?.from && shown?.to === next?.to) return
+      view.dispatch({ effects: setPreview.of(next) })
+    })
   }
 
   function popTooltip(target) {
@@ -345,37 +505,84 @@ export function createAnnotator(host) {
       if (message?.error) say(null)
       paintPop()
     }
+    if (update.selectionSet) schedulePreview()
+  }
+
+  function writeStore() {
+    try {
+      if (Object.keys(store.replies).length) localStorage.setItem(STORE + session, JSON.stringify(store))
+      else localStorage.removeItem(STORE + session)
+    } catch {}
   }
 
   function persist() {
+    if (!replyId) return
     const list = notes()
-    if (list.length) localStorage.setItem(STORE + session, JSON.stringify({ key: reply.key, text: reply.text, notes: list }))
-    else localStorage.removeItem(STORE + session)
+    if (list.length) store.replies[replyId] = { key: reply.key, text: reply.text, starts: reply.starts ?? null, ts: reply.ts ?? '', notes: list }
+    else delete store.replies[replyId]
+    writeStore()
   }
 
-  function load(id, data, saved = []) {
-    session = id
-    reply = { key: data.key, text: data.text }
+  // Replies with notes in the order the message sends them: as they appear in the chat, then by time for any the page
+  // no longer shows.
+  function notedReplies() {
+    const order = new Map(host.replies(session).map((item, index) => [item.id, index]))
+    return Object.entries(store.replies)
+      .filter(([, saved]) => saved.notes?.length)
+      .sort(([a, x], [b, y]) => (order.get(a) ?? -1) - (order.get(b) ?? -1) || String(x.ts).localeCompare(String(y.ts)))
+  }
+
+  function offsetOf(id) {
+    let total = 0
+    for (const [other, saved] of notedReplies()) {
+      if (other === id) return total
+      total += saved.notes.length
+    }
+    return total
+  }
+
+  function load(data, saved = []) {
+    replyId = data.id
+    following = onLast()
+    reply = { key: data.key, text: data.text, starts: data.starts, ts: data.ts }
     newer = null
     message = null
     noteEditor.set('')
+    base = offsetOf(replyId)
     const state = EditorState.create({ doc: data.text, extensions: [extensions, look.of(lookFor()), notesField.init(() => saved)] })
     if (view) view.setState(state)
     else view = new EditorView({ state, parent: parts.editor })
     render()
   }
 
+  // Shows one reply: its notes with the text they were made on, or the reply as it stands. A reply that got more text
+  // since its notes were made offers the newer text, as before.
+  function show(target) {
+    const live = host.replies(session).find((item) => item.id === target) ?? null
+    const saved = store.replies[target]
+    if (saved?.notes?.length) {
+      load({ id: target, ...saved }, saved.notes)
+      if (live && live.key !== saved.key) newer = live
+    } else {
+      load(live ?? { id: target, key: '', text: '', ts: '' })
+    }
+  }
+
   function prepare() {
     const id = host.currentId()
-    if (!id) return null
-    const latest = host.lastReply(id)
+    if (!id) return false
     if (id !== session) {
-      const saved = restore(id)
-      if (saved) load(id, saved, saved.notes)
-      else load(id, latest ?? { key: '', text: '' })
-      if (saved && latest && saved.key !== latest.key) newer = latest
+      session = id
+      store = readStore(id)
+      replyId = ''
+      reply = null
     }
-    return latest
+    return true
+  }
+
+  function onLast() {
+    const latest = host.replies(session).at(-1)
+    return !latest || latest.id === replyId
   }
 
   function hasWork() {
@@ -445,20 +652,52 @@ export function createAnnotator(host) {
     saveButton.textContent = target?.id ? 'Update' : 'Save'
   }
 
+  // Claude reads quotes: they match its own words while the reply is in its context, and still say what it wrote after
+  // compaction. The header names an older reply by its time, for you, and by the prompt it answered. What only Claude
+  // needs goes in a comment at the end of the notes, which your prompt on the page folds away: the record each quote of
+  // an older reply comes from, the transcript to look it up in, and which copy of a repeated quote or prompt you mean.
+  function heading(id, saved) {
+    const about = host.describe(session, id)
+    const { day, time } = about ?? host.when(saved.ts || new Date().toISOString())
+    const line = `Your reply on ${day} at ${time}${about?.to ? `, to ${about.to}` : ''}:`
+    const which = about?.of ? `Your reply on ${day} at ${time} answers the ${ordinal(about.nth)} of ${about.of} times I wrote ${about.to}.` : ''
+    return { line, which }
+  }
+
+  function forClaude(older, lines) {
+    const where = host.transcript()
+    const lookup = `Records are in ${where ? `your transcript, ${where}` : "this session's transcript"}. Read it only for a reply that is no longer in your context.`
+    return ['<!-- For Claude:', ...(older ? [lookup] : []), ...lines, '-->'].join('\n')
+  }
+
   function notesText() {
-    prepare()
-    if (!notes().length) return ''
-    const doc = view.state.doc
-    const items = notes().map((note, index) => {
-      const quote = doc
-        .sliceString(note.from, note.to)
-        .replace(/\n+$/, '')
-        .split('\n')
-        .map((line) => `> ${line}`.trimEnd())
-      quote[quote.length - 1] += ` [${index + 1}]`
-      return [quote.join('\n'), note.text.trim()].filter(Boolean).join('\n\n')
-    })
-    return ['Notes on your last reply. Each one quotes the part it is about.', ...items].join('\n\n')
+    if (!prepare()) return ''
+    const groups = notedReplies()
+    if (!groups.length) return ''
+    const lastId = host.replies(session).at(-1)?.id
+    const older = groups.filter(([id]) => id !== lastId).length
+    let intro = 'Notes on your last reply. Each one quotes the part it is about.'
+    if (older && groups.length === 1) intro = 'Notes on one of your earlier replies. Each one quotes the part it is about.'
+    else if (older) intro = `Notes on ${groups.length} of your replies. Each one quotes the part it is about.`
+    const out = [intro]
+    const hidden = []
+    let number = 0
+    for (const [id, saved] of groups) {
+      const last = id === lastId
+      if (older && last) out.push('Your last reply:')
+      else if (older) {
+        const { line, which } = heading(id, saved)
+        out.push(line)
+        if (which) hidden.push(which)
+      }
+      for (const note of saved.notes) {
+        out.push(quoteItem(saved.text, note, ++number))
+        const where = findNote(saved, note, number, !last)
+        if (where) hidden.push(where)
+      }
+    }
+    if (older || hidden.length) out.push(forClaude(older, hidden))
+    return out.join('\n\n')
   }
 
   function blocked() {
@@ -468,15 +707,28 @@ export function createAnnotator(host) {
     return true
   }
 
+  // Sending clears the notes on every reply of the session.
   function clear() {
-    if (!view || host.currentId() !== session) return
+    if (!session || host.currentId() !== session) return
+    store = { v: 2, replies: {} }
+    writeStore()
+    if (!view) return
     noteEditor.set('')
+    base = 0
     view.dispatch({ effects: [setNotes.of([]), setTarget.of(null)] })
   }
 
   function count(id) {
-    if (id === session) return notes().length
-    return restore(id)?.notes.length ?? 0
+    return noteCount(id === session ? store : readStore(id))
+  }
+
+  function go(step) {
+    if (view?.state.field(targetField) && noteEditor.text().trim()) return say('Save or close the open note first', true)
+    const list = host.replies(session)
+    const next = list[list.findIndex((item) => item.id === replyId) + step]
+    if (!next) return
+    show(next.id)
+    host.moved()
   }
 
   function say(text, error = false) {
@@ -505,18 +757,32 @@ export function createAnnotator(host) {
       armTimer = setTimeout(() => paintNewer(), ARM_MS)
       return
     }
-    localStorage.removeItem(STORE + session)
-    load(session, newer)
+    delete store.replies[replyId]
+    writeStore()
+    load(newer)
     host.changed()
   }
 
   function render() {
-    if (!session) return
+    if (!session || !reply) return
     panel.classList.toggle('empty', !reply.text)
+    paintPlace()
     paintNewer()
     paintNotes()
     paintStatus()
     paintPop()
+  }
+
+  // Which reply this is, and the Older and Newer buttons that move to the replies before and after it.
+  function paintPlace() {
+    const list = host.replies(session)
+    const index = list.findIndex((item) => item.id === replyId)
+    parts.older.hidden = index <= 0
+    parts.next.hidden = index < 0 || index >= list.length - 1
+    const about = onLast() ? null : host.describe(session, replyId)
+    parts.title.textContent = onLast() ? 'Last reply' : about ? `Reply on ${about.day} at ${about.time}` : 'Earlier reply'
+    const which = about?.of ? ` (the ${ordinal(about.nth)} of ${about.of} times you wrote that)` : ''
+    parts.title.title = about?.to ? `Claude's reply to ${about.to}${which}` : ''
   }
 
   function visibleArea() {
@@ -556,7 +822,9 @@ export function createAnnotator(host) {
     parts.newer.classList.remove('armed')
     parts.newer.hidden = !newer
     parts.newer.textContent = 'Newer reply'
-    parts.newer.title = notes().length ? 'Load the newest reply. Two clicks, because it drops these notes' : 'Load the newest reply'
+    parts.newer.title = notes().length
+      ? 'Load this reply with the text Claude added since. Two clicks, because it drops these notes'
+      : 'Load this reply with the text Claude added since'
   }
 
   function paintNotes() {
@@ -564,12 +832,12 @@ export function createAnnotator(host) {
     parts.notes.hidden = !list.length
     parts.notes.replaceChildren(
       ...list.map((note, index) => {
-        const item = element('li', `c${index % COLORS}`)
+        const item = element('li', `c${(base + index) % COLORS}`)
         item.dataset.note = note.id
         item.title = 'Edit this note'
         const quote = view.state.sliceDoc(note.from, note.to).replace(/\s+/g, ' ')
         item.append(element('span', 'n'), element('span', 'q'), element('span', 't'))
-        item.children[0].textContent = String(index + 1)
+        item.children[0].textContent = String(base + index + 1)
         item.children[1].textContent = quote
         item.children[2].textContent = note.text
         return item
@@ -578,36 +846,46 @@ export function createAnnotator(host) {
   }
 
   function paintStatus() {
-    const total = notes().length
-    let idle = 'Click for a sentence, again for the word, again for the paragraph, or drag. Then type a note'
+    const here = notes().length
+    const elsewhere = count(session) - here
+    const plural = (n) => `${n} note${n === 1 ? '' : 's'}`
+    let idle = 'Click for a word, again for its clause, sentence, paragraph and block, or drag. Then type a note'
     if (!reply?.text) idle = 'No reply from Claude yet'
-    else if (total) idle = `${total} note${total === 1 ? '' : 's'}. They go out with your message, each with its quote`
+    else if (here) {
+      const others = elsewhere ? `, ${elsewhere} on other replies` : ''
+      idle = `${plural(here)} here${others}. They go out with your message, each with its quote`
+    } else if (elsewhere) idle = `${plural(elsewhere)} on other replies. Click for a word, again for more, or drag`
     parts.status.textContent = message?.text ?? idle
     parts.status.classList.toggle('error', Boolean(message?.error))
   }
 
-  function open() {
-    const latest = prepare()
-    if (!session) return
-    if (latest && latest.key !== reply.key && latest.key !== newer?.key) {
-      if (hasWork()) newer = latest
-      else load(session, latest)
-    }
+  // Opens the notes view on a reply, the last one unless another is named. The same reply picks up text Claude added
+  // since, unless notes or a note being written would be lost, as before.
+  function open(target) {
+    if (!prepare()) return
+    const wanted = target ?? host.replies(session).at(-1)?.id ?? ''
+    if (!reply || wanted !== replyId) show(wanted)
+    else refresh()
     if (!message?.error) message = null
     render()
     view.requestMeasure()
   }
 
+  function refresh() {
+    const live = host.replies(session).find((item) => item.id === replyId)
+    if (!live || live.key === reply.key || live.key === newer?.key) return
+    if (hasWork()) newer = live
+    else load(live)
+  }
+
+  // While the view is open: the reply shown picks up added text, and on the last reply a new reply is followed when
+  // nothing here would be lost.
   function sync() {
-    if (!session || !host.expanded() || host.currentId() !== session) return
-    const latest = host.lastReply(session)
-    if (!latest || latest.key === reply.key || latest.key === newer?.key) return
-    if (hasWork()) {
-      newer = latest
-      paintNewer()
-    } else {
-      load(session, latest)
-    }
+    if (!session || !reply || !host.expanded() || host.currentId() !== session) return
+    refresh()
+    const latest = host.replies(session).at(-1)
+    if (following && latest && latest.id !== replyId && !hasWork()) show(latest.id)
+    render()
   }
 
   panel.addEventListener('mouseup', (event) => {
@@ -625,6 +903,8 @@ export function createAnnotator(host) {
     else if (action === 'remove') removeNote()
     else if (action === 'copy') copy()
     else if (action === 'newer') takeNewer()
+    else if (action === 'older') go(-1)
+    else if (action === 'next') go(1)
     else if (action === 'collapse') host.collapse()
   })
 
@@ -638,6 +918,8 @@ export function createAnnotator(host) {
     blocked,
     clear,
     count,
+    onLast: () => !reply || onLast(),
+    noted: () => (prepare() ? new Set(notedReplies().map(([id]) => id)) : new Set()),
     toggleLook: () => setLook(!rendered),
     shownKey: () => reply?.key ?? '',
     measure: () => view?.requestMeasure(),

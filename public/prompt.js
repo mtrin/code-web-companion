@@ -16,8 +16,9 @@ import {
   syntaxHighlighting,
   tags,
 } from '/vendor/codemirror.js'
+import { hint } from './keys.js'
 
-const READY = 'Message Claude. Ctrl+Enter sends, Enter adds a line, Ctrl+G opens the last reply for notes'
+const READY = `Message Claude. ${hint('Mod+Enter')} sends, Enter adds a line, ${hint('Mod+G')} opens the last reply for notes`
 const IDLE = 'Click to join this chat'
 const NOTE = 'Your note, in Markdown. Enter adds a line'
 
