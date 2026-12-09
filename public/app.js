@@ -146,12 +146,8 @@ const annotator = createAnnotator({
   collapse,
   expanded: () => expanded,
   changed: paintChip,
-  moved,
   viewport,
   scroller: () => els.reading,
-  ready: ensureReply,
-  hasOlder: () => Boolean(current?.older),
-  loadOlder,
 })
 const prompt = createPrompt(els.message, { send: sendMessage, changed: saveDraft })
 const terminal = createTerminal(els.terminal, { post: api, report })
@@ -818,15 +814,22 @@ const PROMPT_WORDS_MAX = 12
 
 // How a message names one of Claude's replies: its time, and the prompt it answered by its first words, as many as it
 // takes to tell that prompt from your others. When you wrote the same words more than once, nth and of say which time
-// it was.
+// it was. A reply to a finished task names the task by its summary instead.
 function describeReply(id, replyId) {
   if (!current || current.id !== id) return null
   const articles = [...els.entries.querySelectorAll(':scope > article')]
   const index = articles.findIndex((article) => article.dataset.id === replyId)
   if (index < 0) return null
-  const prompts = articles.filter((article) => article.classList.contains('prompt'))
+  const prompts = articles.filter((article) => article.classList.contains('prompt') && !article.classList.contains('task'))
   const asked = articles.slice(0, index).findLast((article) => article.classList.contains('prompt'))
-  return { ...when(articles[index].dataset.ts || new Date().toISOString()), to: '', ...(asked ? promptName(asked, prompts) : {}) }
+  const time = when(articles[index].dataset.ts || new Date().toISOString())
+  if (asked?.classList.contains('task')) return { ...time, to: '', after: taskSummary(asked) }
+  return { ...time, to: '', ...(asked ? promptName(asked, prompts) : {}) }
+}
+
+function taskSummary(article) {
+  const line = article.querySelector(':scope > .body > p')?.textContent.split('\n')[0] ?? ''
+  return line.split(' · ')[0].trim()
 }
 
 function promptName(asked, prompts) {
@@ -845,12 +848,6 @@ function promptName(asked, prompts) {
   return { to, nth, of: all.length }
 }
 
-// Moving between replies in the notes view puts the view on the new reply and its top in sight.
-function moved() {
-  place()
-  annotator.panel.scrollIntoView({ block: 'start' })
-}
-
 function entryElement(entry) {
   const article = document.createElement('article')
   article.className = `entry ${entry.kind}`
@@ -866,6 +863,7 @@ function entryElement(entry) {
   copy.title = 'Copy as Markdown'
   copy.innerHTML = COPY_ICON
   if (entry.kind === 'prompt' && entry.label.startsWith('You')) article.classList.add('own')
+  if (entry.kind === 'prompt' && entry.label.startsWith('Task')) article.classList.add('task')
   header.append(span('who', entry.label), span('when', stamp(entry.ts)))
   const body = document.createElement('div')
   body.className = 'body'
@@ -1191,8 +1189,37 @@ function paintChip() {
 
 function paintExpand() {
   els.expand.innerHTML = expanded ? COLLAPSE_ICON : EXPAND_ICON
-  els.expand.title = expanded ? `Back to reading. ${hint('Mod+G')} or Esc` : `Take notes on the last reply, where it stands. ${hint('Mod+G')}`
+  els.expand.title = expanded ? `Back to reading. ${hint('Mod+G')} or Esc` : `Take notes on the reply in view, where it stands. ${hint('Mod+G')}`
   els.expand.setAttribute('aria-pressed', String(expanded))
+}
+
+// The reply the reading view is on: none at the bottom, which means the last; otherwise the reply across the middle of
+// the view, or the one nearest to it.
+function replyInView() {
+  if (!current || nearBottom()) return undefined
+  const area = viewport()
+  const middle = (area.top + area.bottom) / 2
+  let best
+  let distance = Infinity
+  for (const article of els.entries.querySelectorAll(':scope > article.reply')) {
+    const { top, bottom } = article.getBoundingClientRect()
+    if (bottom < area.top) continue
+    if (top > area.bottom) break
+    const away = top > middle ? top - middle : bottom < middle ? middle - bottom : 0
+    if (away < distance) [best, distance] = [article, away]
+  }
+  return best ? replyOf(best) : undefined
+}
+
+// Where a click in a reply landed, for the notes view to find the same text: the text node under the pointer and the
+// offset in it.
+function spotAt(event, article) {
+  const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY)
+  const range = caret ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY)
+  const node = caret?.offsetNode ?? range?.startContainer
+  const offset = caret?.offset ?? range?.startOffset ?? 0
+  if (!node || node.nodeType !== Node.TEXT_NODE || !article.contains(node)) return undefined
+  return { part: article.dataset.id, text: node.textContent, offset, y: event.clientY }
 }
 
 function viewport() {
@@ -1232,9 +1259,9 @@ function unplace() {
   annotator.panel.remove()
 }
 
-// Opens the notes view where the reply stands: the last reply, or the one whose notes icon was clicked, also while the
-// view is open on another reply.
-async function expand(target) {
+// Opens the notes view where the reply stands: the last reply, or the one named, also while the view is open on another
+// reply. A spot from a click on the reply selects there, as a click in the notes view would.
+async function expand(target, spot) {
   if (!current || current.meta?.archivedAt || expanding) return
   if (expanded && !target) return
   const session = current
@@ -1251,6 +1278,7 @@ async function expand(target) {
   place()
   if (stick) stickToBottom()
   else if (anchor) els.reading.scrollTop += annotator.panel.getBoundingClientRect().top - before
+  if (spot) annotator.pointAt(spot)
   if (!opening) return
   paintExpand()
   paintChip()
@@ -1402,6 +1430,12 @@ document.addEventListener('click', async (event) => {
   if (header) return toggleRoll(header.parentElement)
   const preview = event.target.closest('.entry.rolled > .body')
   if (preview && !event.target.closest('a, button') && !getSelection().toString()) return toggleRoll(preview.parentElement)
+  const reply = expanded && event.target.closest('#entries > article.reply > .body')
+  if (reply && !event.target.closest('a, button, summary') && !getSelection().toString()) {
+    if (annotator.blocked()) return
+    const article = reply.parentElement
+    return expand(replyOf(article), spotAt(event, article))
+  }
   const decision = event.target.closest('.ask button[data-decision]')
   if (decision) return decide(decision)
   const rowButton = event.target.closest('button.row-action')
@@ -1440,13 +1474,13 @@ els.compose.addEventListener('submit', (event) => {
 els.compose.addEventListener('click', (event) => {
   if (els.compose.classList.contains('off') && !event.target.closest('button')) joinCurrent()
 })
-els.expand.addEventListener('click', () => (expanded ? collapse() : expand()))
+els.expand.addEventListener('click', () => (expanded ? collapse() : expand(replyInView())))
 els.notesChip.addEventListener('click', () => expand())
 document.addEventListener('keydown', (event) => {
   if (event.key.toLowerCase() === 'g' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
     if (!current || current.fresh) return
     event.preventDefault()
-    return expanded ? collapse() : expand()
+    return expanded ? collapse() : expand(replyInView())
   }
   if (expanded && event.key.toLowerCase() === 'm' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
     event.preventDefault()

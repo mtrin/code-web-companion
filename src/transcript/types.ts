@@ -9,6 +9,7 @@ export interface Entry {
   format: EntryFormat
   text: string
   note?: string
+  detail?: string
 }
 
 export interface RenderedEntry {
