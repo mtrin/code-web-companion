@@ -118,6 +118,17 @@ export class TerminalLink implements ChatLink {
     this.publish()
   }
 
+  // A rename goes in only while Claude is idle, so it never lands in the middle of a turn.
+  async rename(name: string): Promise<void> {
+    await this.refresh()
+    if (this.closed) throw new Error('The terminal session has closed.')
+    if (this.exiting) throw new Error('This chat is closing.')
+    if (this.state !== 'idle') throw new Error('Claude is busy. Rename the session once its turn ends.')
+    await this.verifyPane()
+    await this.type(`/rename ${name}`)
+    this.lastActivity = Date.now()
+  }
+
   // Leave on the page. Claude in tmux-web gets /exit once its turn ends, which also ends its tmux session. A pane in your
   // own tmux is only disconnected: you opened it there, so you close it there.
   async end(): Promise<void> {

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import type { Config } from '../config.ts'
 import { logError, logEvent } from '../log.ts'
 import { tmuxRunner, type TmuxRun } from '../tmux-web/run.ts'
@@ -137,22 +138,76 @@ export class ChatRegistry {
   // last screen; one that is still starting after the timeout keeps running, like any tmux session.
   private async waitForClaude(id: string, name: string): Promise<OpenSession> {
     const until = Date.now() + START_TIMEOUT_MS
-    let alive = true
     while (Date.now() < until) {
       const entry = (await this.openElsewhere(id)).find((item) => paneOf(item.tmux))
       if (entry) return entry
-      alive = (await this.tmuxWeb.panes()).some((pane) => pane.session === name && !pane.dead)
-      if (!alive) break
-      await new Promise((resolve) => setTimeout(resolve, START_POLL_MS))
+      if (!(await this.alive(name))) return this.startFailed(name)
+      await sleep(START_POLL_MS)
     }
-    if (alive) throw new Error(`Claude is still starting in tmux-web. Join again in a moment, or watch it with: ${this.tmuxWeb.attachCommand(name)}`)
+    throw new Error(`Claude is still starting in tmux-web. Join again in a moment, or watch it with: ${this.tmuxWeb.attachCommand(name)}`)
+  }
+
+  // Starts plain `claude` in the folder; Claude Code picks the session ID, read from its registry entry for the new pane.
+  // A start that fails before the first message lands is closed again, since a session has no transcript until then.
+  async create(cwd: string, text: string): Promise<string> {
+    let name = `cc-new-${randomBytes(4).toString('hex')}`
+    const shell = await shellEnvironment()
+    const env = { ...shell, ...editorEnvironment(shell, this.config, name) }
+    await this.tmuxWeb.start({ name, cwd, command: [...this.config.claudeWrapper, this.config.claudeBin], env, cols: START_COLS, rows: START_ROWS })
+    const { id, entry } = await this.waitForNew(name)
+    if (await this.tmuxWeb.rename(name, `cc-${id.slice(0, 8)}`)) name = `cc-${id.slice(0, 8)}`
+    logEvent('chat', id, `new session started in ${cwd}`)
+    try {
+      const server = await this.serverOf(entry)
+      if (!this.links.has(id)) await this.connect(id, (options) => new TerminalLink({ ...options, pid: entry.pid, ...server }))
+      if (!this.links.has(id)) throw new Error(this.last.get(id)?.error || 'The page could not link to the new session.')
+      await this.sendFirst(id, text)
+      return id
+    } catch (error) {
+      this.links.get(id)?.leave()
+      return this.startFailed(name, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  private async waitForNew(name: string): Promise<{ id: string; entry: OpenSession }> {
+    const until = Date.now() + START_TIMEOUT_MS
+    while (Date.now() < until) {
+      const pane = (await this.tmuxWeb.panes()).find((item) => item.session === name && !item.dead)
+      if (!pane) return this.startFailed(name)
+      for (const [id, entries] of await openSessions(this.config.registryDir)) {
+        const entry = entries.find((item) => item.tmux.startsWith(`${name}:`) && paneOf(item.tmux))
+        if (entry && (entry.pid === pane.pid || (await ancestors(entry.pid)).includes(pane.pid))) return { id, entry }
+      }
+      await sleep(START_POLL_MS)
+    }
+    return this.startFailed(name, `Claude did not finish starting in ${START_TIMEOUT_MS / 1000} seconds`)
+  }
+
+  // A message typed while Claude Code is still drawing its input can be lost, so the first one is tried until it lands.
+  private async sendFirst(id: string, text: string): Promise<void> {
+    const until = Date.now() + START_TIMEOUT_MS
+    for (;;) {
+      try {
+        return await this.require(id).send(text)
+      } catch (error) {
+        if (Date.now() > until || !this.links.has(id)) throw error
+      }
+      await sleep(START_POLL_MS)
+    }
+  }
+
+  private async alive(name: string): Promise<boolean> {
+    return (await this.tmuxWeb.panes()).some((pane) => pane.session === name && !pane.dead)
+  }
+
+  private async startFailed(name: string, reason = 'Claude did not start in tmux-web'): Promise<never> {
     const screen = (await this.tmuxWeb.capture(name))
       .split('\n')
       .filter((line) => line.trim())
       .slice(-FAILED_LINES)
       .join('\n')
     await this.tmuxWeb.kill(name)
-    throw new Error(`Claude did not start in tmux-web${screen ? `:\n${screen}` : '.'}`)
+    throw new Error(`${reason.replace(/\.$/, '')}${screen ? `:\n${screen}` : '.'}`)
   }
 
   // Which tmux server holds the session's pane: tmux-web when one of its panes runs Claude or one of Claude's parents.
@@ -195,6 +250,25 @@ export class ChatRegistry {
       this.emit(id, this.status(id))
     }
     return this.status(id)
+  }
+
+  // Renames a running session through its tmux pane with /rename, as you would in the terminal, so Claude Code keeps
+  // the name for the rest of the session. Returns false when no Claude runs the session; the caller writes the name.
+  async rename(id: string, name: string): Promise<boolean> {
+    const link = this.links.get(id)
+    if (link) {
+      if (!link.rename) throw new Error('A headless chat cannot be renamed. Leave it first.')
+      await link.rename(name)
+      return true
+    }
+    const elsewhere = await this.openElsewhere(id)
+    if (!elsewhere.length) return false
+    const terminal = elsewhere.find((entry) => paneOf(entry.tmux))
+    if (!terminal) throw new Error('This session is open in a terminal outside tmux, so the page cannot reach it. Rename it there with /rename.')
+    const server = await this.serverOf(terminal)
+    const quiet = () => undefined
+    await new TerminalLink({ id, config: this.config, publish: quiet, onClosed: quiet, pid: terminal.pid, ...server }).rename(name)
+    return true
   }
 
   // Leave as pressed on the page: Claude in tmux-web or headless ends, a pane in your own tmux is only disconnected.
@@ -256,4 +330,8 @@ export class ChatRegistry {
     }
     void this.adopt().catch((error) => logError('chat adopt', '', error instanceof Error ? error.message : String(error)))
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }

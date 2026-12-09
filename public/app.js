@@ -49,6 +49,10 @@ const els = {
   terminalToggle: $('terminal-toggle'),
   older: $('older'),
   toBottom: $('to-bottom'),
+  newSession: $('new-session'),
+  newPanel: $('new-panel'),
+  newFolder: $('new-folder'),
+  newFolders: $('new-folders'),
 }
 
 const REFRESH_MS = 10_000
@@ -113,6 +117,11 @@ const FOLD_ICON =
 // between, along a path that keeps ORBIT_GAP from Send.
 const ORBIT_GAP = 6
 const DRAFT_STORE = 'code-web-companion:draft:'
+const FOLDER_STORE = 'code-web-companion:new-folder'
+const NEW_ID = 'new'
+const MAX_NAME_CHARS = 120
+const PLUS_ICON =
+  '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
 
 let token = ''
 let view = 'live'
@@ -124,6 +133,7 @@ let expanded = false
 let expanding = false
 let pinned = false
 let sending = false
+let renaming = null
 const sources = new WeakMap()
 const annotator = createAnnotator({
   currentId: () => current?.id ?? null,
@@ -200,6 +210,8 @@ async function loadSessions() {
 }
 
 function renderSessions() {
+  els.newSession.classList.toggle('active', Boolean(current?.fresh))
+  if (renaming?.element.closest('#sessions')) return
   const query = els.filter.value.trim().toLowerCase()
   const visible = sessions.filter((s) => !query || s.title.toLowerCase().includes(query) || s.cwd.toLowerCase().includes(query))
   els.sessions.replaceChildren(...visible.map(sessionRow))
@@ -457,8 +469,7 @@ function selectedId() {
   return location.hash.slice(1) || sessions[0]?.id
 }
 
-function open(id) {
-  if (!id || current?.id === id) return
+function leaveCurrent() {
   const switching = Boolean(current)
   current?.source.close()
   collapse()
@@ -467,6 +478,14 @@ function open(id) {
   lastChatState = ''
   els.entries.replaceChildren()
   els.context.hidden = true
+}
+
+function open(id) {
+  if (!id || current?.id === id) return
+  if (id === NEW_ID) return openNew()
+  leaveCurrent()
+  els.newPanel.hidden = true
+  els.expand.hidden = false
   els.title.textContent = 'Loading'
   const source = new EventSource(`/api/sessions/${encodeURIComponent(id)}/events`)
   current = { id, source, lastSeq: -1, firstSeq: Infinity, older: false, meta: null, chat: null, lost: false }
@@ -507,11 +526,90 @@ function open(id) {
   }
 }
 
+// A new session: a folder to start Claude Code in and the message box. Claude starts with the first message, since
+// Claude Code keeps no transcript for a session until something happens in it.
+function openNew() {
+  leaveCurrent()
+  current = { id: NEW_ID, fresh: true, source: { close() {} }, lastSeq: -1, firstSeq: Infinity, older: false, meta: null, chat: null, lost: false }
+  paintOlder()
+  els.title.textContent = 'New session'
+  els.title.title = ''
+  document.title = 'New session'
+  els.cwd.textContent = ''
+  els.openBadge.hidden = true
+  els.status.textContent = ''
+  els.newPanel.hidden = false
+  els.expand.hidden = true
+  prompt.reset(localStorage.getItem(DRAFT_STORE + NEW_ID) ?? '')
+  paintNew('idle', '')
+  paintChip()
+  renderSessions()
+  void loadFolders()
+  focusPrompt()
+}
+
+function paintNew(state, error) {
+  const starting = state === 'starting'
+  paintDock()
+  els.compose.classList.remove('off', 'finishing')
+  els.compose.title = ''
+  prompt.setEnabled(!starting)
+  els.send.hidden = false
+  els.send.disabled = starting
+  els.leave.hidden = true
+  els.stop.hidden = true
+  els.chatState.textContent = starting ? 'Starting Claude in tmux' : 'Claude starts when you send'
+  els.chatState.className = starting ? 'starting' : 'idle'
+  els.chatState.title = ''
+  els.chatNotice.hidden = true
+  els.chatError.hidden = !error
+  els.chatError.textContent = error
+  els.chatAttach.hidden = true
+  els.draft.hidden = true
+  els.terminalToggle.hidden = true
+  els.newFolder.disabled = starting
+  renderAsks([])
+  placeOrbit()
+}
+
+async function loadFolders() {
+  const folders = await fetch('/api/folders')
+    .then((response) => response.json())
+    .then((data) => data.folders ?? [])
+    .catch(() => [])
+  els.newFolders.replaceChildren(...folders.map((folder) => Object.assign(document.createElement('option'), { value: folder })))
+  if (!els.newFolder.value) els.newFolder.value = localStorage.getItem(FOLDER_STORE) || folders[0] || ''
+}
+
+async function startNew() {
+  const text = prompt.text().trim()
+  if (!text || sending) return
+  const cwd = els.newFolder.value.trim()
+  if (!cwd) {
+    toast('Pick a folder for the new session')
+    return els.newFolder.focus()
+  }
+  const session = current
+  sending = true
+  paintNew('starting', '')
+  const { ok, data } = await api('/api/sessions/new', { cwd, text })
+  sending = false
+  if (ok) {
+    localStorage.removeItem(DRAFT_STORE + NEW_ID)
+    localStorage.setItem(FOLDER_STORE, cwd)
+    await loadSessions()
+  }
+  if (current !== session) return
+  if (!ok) return paintNew('idle', data.error ?? 'Could not start the session')
+  prompt.clear()
+  location.hash = data.id
+}
+
 function updateHeader(meta) {
   if (!meta) return
   current.meta = meta
-  els.title.textContent = meta.title
-  els.title.title = meta.title
+  if (renaming?.element !== els.title) els.title.textContent = meta.title
+  els.title.title = `${meta.title}\nDouble-click to rename`
   els.cwd.textContent = meta.cwd
   els.cwd.title = meta.cwd
   document.title = meta.title
@@ -1034,7 +1132,7 @@ async function leave(id, status, button) {
 }
 
 async function joinCurrent() {
-  if (!current || current.joining || isChatting(current.chat) || joinState(current.chat) === 'leaving') return current?.chat
+  if (!current || current.fresh || current.joining || isChatting(current.chat) || joinState(current.chat) === 'leaving') return current?.chat
   const session = current
   session.joining = true
   session.focusOnJoin = true
@@ -1055,6 +1153,7 @@ function composeMessage() {
 
 async function sendMessage() {
   if (!current || sending) return
+  if (current.fresh) return startNew()
   if (annotator.blocked()) return expand()
   const text = composeMessage()
   if (!text) return
@@ -1195,6 +1294,52 @@ async function restore(id) {
   await loadSessions()
 }
 
+// Edits a session's name in place, in its sidebar row or the header. Enter or leaving the field renames, Esc cancels.
+function startRename(element, id) {
+  if (renaming || view !== 'live') return
+  const before = sessions.find((s) => s.id === id)?.title ?? (current?.id === id ? current.meta?.title : '') ?? ''
+  const input = document.createElement('input')
+  input.className = 'rename'
+  input.value = before
+  input.maxLength = MAX_NAME_CHARS
+  input.spellcheck = false
+  input.setAttribute('aria-label', 'Session name')
+  renaming = { element, id }
+  element.replaceChildren(input)
+  input.focus()
+  input.select()
+  let done = false
+  const finish = async (save) => {
+    if (done) return
+    done = true
+    const name = input.value.replace(/\s+/g, ' ').trim()
+    const changed = save && name && name !== before
+    renaming = null
+    element.textContent = changed ? name : before
+    if (!changed) return renderSessions()
+    const { ok, data } = await api(`/api/sessions/${id}/rename`, { name })
+    if (!ok) {
+      toast(data.error ?? 'Could not rename this session')
+      return applyTitle(id, before)
+    }
+    applyTitle(id, data.title ?? name)
+  }
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    void finish(event.key === 'Enter')
+  })
+  input.addEventListener('blur', () => void finish(true))
+}
+
+function applyTitle(id, title) {
+  const session = sessions.find((s) => s.id === id)
+  if (session) session.title = title
+  if (current?.id === id && current.meta) updateHeader({ ...current.meta, title })
+  renderSessions()
+}
+
 function toast(text, actionLabel, action) {
   clearTimeout(toastTimer)
   els.toastText.textContent = text
@@ -1239,6 +1384,7 @@ function flash(button) {
 }
 
 document.addEventListener('click', async (event) => {
+  if (event.target.closest('input.rename')) return event.preventDefault()
   const copyEntry = event.target.closest('button.copy-entry')
   if (copyEntry) {
     await copyMarkdown(copyEntry.closest('article'))
@@ -1298,7 +1444,7 @@ els.expand.addEventListener('click', () => (expanded ? collapse() : expand()))
 els.notesChip.addEventListener('click', () => expand())
 document.addEventListener('keydown', (event) => {
   if (event.key.toLowerCase() === 'g' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
-    if (!current) return
+    if (!current || current.fresh) return
     event.preventDefault()
     return expanded ? collapse() : expand()
   }
@@ -1360,6 +1506,18 @@ new ResizeObserver(scheduleToBottom).observe(els.entries)
 new ResizeObserver(() => expanded && pinned && (els.reading.scrollTop = els.reading.scrollHeight)).observe(annotator.panel)
 
 els.filter.addEventListener('input', renderSessions)
+els.newSession.innerHTML = PLUS_ICON
+els.newSession.addEventListener('click', () => {
+  if (view !== 'live') document.querySelector('button.tab[data-view="live"]')?.click()
+  location.hash = NEW_ID
+})
+els.sessions.addEventListener('dblclick', (event) => {
+  const title = event.target.closest('.row .t')
+  if (title) startRename(title, title.closest('.row').dataset.id)
+})
+els.title.addEventListener('dblclick', () => {
+  if (current?.meta && !current.fresh && !current.meta.archivedAt) startRename(els.title, current.id)
+})
 window.addEventListener('hashchange', () => open(selectedId()))
 
 token = (await (await fetch('/api/token')).json()).token

@@ -101,8 +101,22 @@ button.side-icon:hover {
   border-color: var(--border);
 }
 
-#sidebar-fold {
+#new-session {
   margin-left: auto;
+}
+
+#new-session.active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+body.sidebar-folded .tabs {
+  flex-direction: column;
+  align-items: center;
+}
+
+body.sidebar-folded #new-session {
+  margin-left: 0;
 }
 
 #sidebar-toggle {
@@ -402,6 +416,62 @@ button.row-action.deleting {
 
 #sessions .t {
   font-size: 13px;
+}
+
+input.rename {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 4px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  outline: none;
+  font: inherit;
+}
+
+#title input.rename {
+  width: 40ch;
+  max-width: 100%;
+}
+
+#new-panel {
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 28px 32px 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#new-panel[hidden] {
+  display: none;
+}
+
+#new-panel label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+#new-folder {
+  box-sizing: border-box;
+  width: min(640px, 100%);
+  padding: 7px 10px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font: 13px var(--mono);
+}
+
+#new-folder:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+#new-panel p {
+  margin: 8px 0 0;
 }
 
 #sessions .m {

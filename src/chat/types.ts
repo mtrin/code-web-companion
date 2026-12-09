@@ -56,6 +56,7 @@ export interface ChatLink {
   leave(): void
   // Leave as pressed on the page, which may end Claude.
   end(): Promise<void>
+  rename?(name: string): Promise<void>
 }
 
 export interface LinkOptions {

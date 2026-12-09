@@ -16,6 +16,7 @@ A second test checked the editor route the same way, with Claude Code 2.1.332. S
 - Ability to resize the message box. A drag handle on its top edge sets its height, kept in the browser; a double click or arrow down button restores the default. Later it should resize any way you want, which depends on the decisions about its editor.
 - Speech to text. A microphone button in the message box that uses whatever the browser or the system offers at first, such as the dictation built into macOS.
 - Slash command menu in the message box. The menu takes the session's skills from the transcript's `skill_listing` attachment, plus a short list of built-in commands that run without a picker: `/compact`, `/context`, `/clear`, `/rename <name>`, `/model <name>`. Commands that open a picker would open it in the terminal, so the menu leaves them out. `/clear` starts a new session ID, so the page would follow it to the new transcript.
+- Minor: the hint in the New session view. The message box placeholder there still says Ctrl+G opens the last reply for notes, but a new session has no reply yet, so Ctrl+G does nothing. That view could say "Ctrl+Enter starts the session, Enter adds a line" instead.
 - `@` file search in the message box. A server route lists the files in the session's folder, and the box offers them after `@` with fuzzy matching. The tmux paste carries `@path` unchanged.
 
 ## Page
@@ -29,7 +30,6 @@ A second test checked the editor route the same way, with Claude Code 2.1.332. S
 
 ## Sessions
 
-- Rename sessions. Double-clicking a chat's name in the sidebar, or its title at the top of the page, edits it in place. For a session open in a tmux pane, the page pastes `/rename <name>`. Otherwise the server appends the record Claude Code writes for a rename, `{"type":"custom-title","customTitle":"<name>","sessionId":"<id>"}`.
 - Fast compaction outside Claude Code. A compaction that keeps the chat, your prompts and Claude's replies, and drops every tool call and its result. It needs no model, so it can run offline. The first step is to find out how Claude Code's own compaction works.
 - Search across all chats with Ctrl|Cmd+K. A fuzzy search over every session, live and archived, matching prompts and replies as well as titles and folders. Moving through the results previews the matching part of each chat, and Enter opens the session at that spot. Transcripts grow to gigabytes, mostly tool output, so the server keeps an index of prompt and reply text only.
 - Never lose a chat to Claude Code's cleanup. By default the server archives a session one day before Claude Code's `cleanupPeriodDays` limit would delete it, skipping open sessions. It checks when the service starts and then every hour, so a computer that was off for a while is covered before the first new session runs the cleanup. A full backup that copies each transcript as it grows is an optional extra flag.
@@ -42,7 +42,6 @@ A second test checked the editor route the same way, with Claude Code 2.1.332. S
 ## tmux
 
 - A faster terminal panel. Typing in the panel feels a little slower than in a terminal app, most visibly at the caret. First measure where the time goes: sending the key, tmux and Claude, and drawing. If drawing dominates, switch xterm.js to its GPU renderer, `@xterm/addon-webgl`, which draws on the GPU the way Ghostty does instead of with page elements.
-- Start a new chat in tmux from the page. Resuming a closed session in the companion's tmux server is done, and it replaced the headless SDK route as the default. Still to come: a New session button that starts a brand new Claude session in a chosen working folder the same way, and joins it through the paste route[?].
 - The page drives tmux. The page lists tmux sessions and windows with the Claude session running in each, and can bring a window to the front, open, close or rename one. Answering approvals and questions is done through the terminal panel, which shows Claude's real screen, so the page does not need to read Claude Code's screen layout with `tmux capture-pane`.
 
 ## Install

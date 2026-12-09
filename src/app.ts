@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { serveStatic } from '@hono/node-server/serve-static'
@@ -12,6 +12,7 @@ import type { Config } from './config.ts'
 import { deleteSession } from './delete.ts'
 import { logError, logEvent } from './log.ts'
 import { createRenderer } from './render/markdown.ts'
+import { cleanName, MAX_NAME_CHARS, renameClosed } from './rename.ts'
 import { createToken, localOnly } from './security.ts'
 import { tmuxRoutes } from './tmux-web/routes.ts'
 import { TmuxWeb } from './tmux-web/server.ts'
@@ -30,6 +31,9 @@ const PAGE_LOG_AREA = /^[a-z]{1,16}$/
 const PAGE_LOG_ID = /^[\w.:-]{1,64}$/
 const PAGE_LOG_CHARS = 300
 const PAGE_LOG_PER_MINUTE = 60
+const MAX_FOLDERS = 30
+const TRANSCRIPT_WAIT_MS = 15_000
+const TRANSCRIPT_POLL_MS = 300
 
 type WireEntry = Omit<RenderedEntry, 'markdown'> & { markdown?: string }
 
@@ -51,13 +55,33 @@ export async function createApp(config: Config): Promise<Viewer> {
   logEvent('server', '', `started v${version.version}${version.ahead ? `+${version.ahead}` : ''} at ${version.commit}${version.changed ? ' with local changes' : ''}`)
   const pageLog = rateLimit(PAGE_LOG_PER_MINUTE, 60_000)
 
+  const shown = (folder: string) => (config.hostHome && folder.startsWith(config.hostHome) ? `~${folder.slice(config.hostHome.length)}` : folder)
+
+  const folderOf = async (value: unknown) => {
+    if (typeof value !== 'string' || !value.trim()) return ''
+    const typed = value.trim()
+    const home = typed === '~' || typed.startsWith('~/')
+    if (!home && !path.isAbsolute(typed)) return ''
+    const folder = path.resolve(home ? path.join(config.hostHome, typed.slice(1)) : typed)
+    return (await stat(folder).catch(() => undefined))?.isDirectory() ? folder : ''
+  }
+
+  const transcriptOf = async (id: string) => {
+    const until = Date.now() + TRANSCRIPT_WAIT_MS
+    while (Date.now() < until) {
+      if (await index.get(id)) return true
+      await new Promise((resolve) => setTimeout(resolve, TRANSCRIPT_POLL_MS))
+    }
+    return false
+  }
+
   const describe = (meta: SessionMeta, open: Map<string, OpenSession[]>) => {
     const processes = open.get(meta.id) ?? []
     const elsewhere = processes.filter((entry) => entry.entrypoint !== VIEWER_ENTRYPOINT)
     return {
       id: meta.id,
       title: meta.title,
-      cwd: config.hostHome && meta.cwd.startsWith(config.hostHome) ? `~${meta.cwd.slice(config.hostHome.length)}` : meta.cwd,
+      cwd: shown(meta.cwd),
       updated: new Date(meta.mtimeMs).toISOString(),
       size: meta.size,
       transcript: meta.path,
@@ -85,6 +109,50 @@ export async function createApp(config: Config): Promise<Viewer> {
   app.get('/api/sessions', async (c) => {
     const [sessions, open] = await Promise.all([index.list(), openSessions(config.registryDir)])
     return c.json({ sessions: sessions.map((meta) => describe(meta, open)) })
+  })
+
+  app.get('/api/folders', async (c) => {
+    const recent = [...new Set((await index.list()).map((meta) => meta.cwd).filter(Boolean))].slice(0, MAX_FOLDERS)
+    const present = await Promise.all(recent.map(async (folder) => ((await stat(folder).catch(() => undefined))?.isDirectory() ? shown(folder) : '')))
+    return c.json({ folders: present.filter(Boolean) })
+  })
+
+  app.post('/api/sessions/new', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { cwd?: unknown; text?: unknown }
+    const text = typeof body.text === 'string' ? body.text.trim() : ''
+    if (!text || text.length > MAX_MESSAGE_CHARS) return c.json({ error: 'empty or oversized message' }, 400)
+    const cwd = await folderOf(body.cwd)
+    if (!cwd) return c.json({ error: 'Pick a folder that exists, written as a full path or starting with ~/.' }, 400)
+    try {
+      const id = await chats.create(cwd, text)
+      if (!(await transcriptOf(id))) {
+        return refuse(c, 'new session', `Claude took the message, but its transcript did not appear in ${TRANSCRIPT_WAIT_MS / 1000} seconds. Claude keeps running in tmux-web as cc-${id.slice(0, 8)}.`)
+      }
+      return c.json({ id })
+    } catch (error) {
+      return refuse(c, 'new session', error)
+    }
+  })
+
+  app.post('/api/sessions/:id/rename', async (c) => {
+    const { id, meta } = await sessionFor(c)
+    if (!meta) return c.json({ error: 'unknown session' }, 404)
+    if (meta.archivedAt) return c.json({ error: 'Unarchive this session before renaming it.' }, 409)
+    const body = (await c.req.json().catch(() => ({}))) as { name?: unknown }
+    const name = cleanName(body.name)
+    if (!name) return c.json({ error: `A name needs 1 to ${MAX_NAME_CHARS} characters.` }, 400)
+    try {
+      if (await chats.rename(id, name)) {
+        logEvent('session', id, 'renamed with /rename in its pane')
+        return c.json({ ok: true, title: name })
+      }
+      const result = await renameClosed(meta, config.projectsDir, name)
+      if (!result.ok) return refuse(c, 'rename', result.message)
+      logEvent('session', id, 'renamed in its transcript')
+      return c.json({ ok: true, title: name })
+    } catch (error) {
+      return refuse(c, 'rename', error)
+    }
   })
 
   app.get('/api/archived', async (c) => {
