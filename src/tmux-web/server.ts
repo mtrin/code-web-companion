@@ -71,6 +71,13 @@ export class TmuxWeb {
     await this.run(['kill-session', '-t', `=${name}`]).catch(() => undefined)
   }
 
+  async rename(name: string, to: string): Promise<boolean> {
+    return this.run(['rename-session', '-t', `=${name}`, to]).then(
+      () => true,
+      () => false,
+    )
+  }
+
   // The visible screen of the session's active pane, as plain text.
   async capture(name: string): Promise<string> {
     return this.run(['capture-pane', '-p', '-t', `=${name}:`]).catch(() => '')

@@ -16,6 +16,7 @@
         <div class="tabs" role="tablist">
           <button type="button" class="tab active" data-view="live" role="tab">Sessions</button>
           <button type="button" class="tab" data-view="archived" role="tab">Archived</button>
+          <button id="new-session" type="button" class="side-icon" title="New session"></button>
           <button id="sidebar-fold" type="button" class="side-icon"></button>
         </div>
         <input id="filter" type="search" placeholder="Filter by title or folder" autocomplete="off" />
@@ -39,6 +40,12 @@
       </header>
       <div id="frame">
         <div id="reading">
+          <div id="new-panel" hidden>
+            <label for="new-folder">Folder</label>
+            <input id="new-folder" list="new-folders" autocomplete="off" spellcheck="false" placeholder="~/path/to/project" />
+            <datalist id="new-folders"></datalist>
+            <p>Claude Code starts in this folder when you send the first message, as if you ran <code>claude</code> there.</p>
+          </div>
           <div id="older" hidden><button type="button" title="Load the entries before these. Scrolling up loads them too">Earlier messages</button></div>
           <section id="entries"></section>
           <div id="draft" hidden></div>
