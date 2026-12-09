@@ -18,6 +18,7 @@ export interface RenderedEntry {
   ts: string
   label: string
   lines: number
+  rows: number
   html: string
   markdown: string
 }
@@ -33,5 +34,10 @@ export interface SessionFile {
 export interface SessionMeta extends SessionFile {
   title: string
   cwd: string
-  context: number
+  context: Context
+}
+
+export interface Context {
+  tokens: number
+  estimated: boolean
 }

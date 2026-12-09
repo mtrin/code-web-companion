@@ -47,11 +47,15 @@ const els = {
   toastAction: $('toast-action'),
   terminal: $('terminal'),
   terminalToggle: $('terminal-toggle'),
+  older: $('older'),
+  toBottom: $('to-bottom'),
 }
 
 const REFRESH_MS = 10_000
 const STICK_PX = 160
-const ROLLABLE_PX = 480
+const ROLLABLE_ROWS = 24
+const OLDER_MARGIN_PX = 600
+const TO_BOTTOM_PX = 400
 const TOAST_MS = 7000
 const CHEVRON =
   '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
@@ -99,6 +103,9 @@ const LEAVE_ICON =
   '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9.5 2.5h-6v11h6M7 8h7M11.5 5.5L14 8l-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 const SIDEBAR_ICON =
   '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>'
+const DOWN_ICON =
+  '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3v9.5M3.5 8.5L8 13l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const TO_BOTTOM_GAP = 12
 const FOLD_ICON =
   '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8.5 4L4.5 8l4 4M12.5 4l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 // Icons around Send sit on a quarter turn between two lines through its bottom-right corner: 270° runs left along its
@@ -114,6 +121,7 @@ let current = null
 let contextWindow = 0
 let toastTimer
 let expanded = false
+let expanding = false
 let pinned = false
 let sending = false
 const sources = new WeakMap()
@@ -131,9 +139,12 @@ const annotator = createAnnotator({
   moved,
   viewport,
   scroller: () => els.reading,
+  ready: ensureReply,
+  hasOlder: () => Boolean(current?.older),
+  loadOlder,
 })
 const prompt = createPrompt(els.message, { send: sendMessage, changed: saveDraft })
-const terminal = createTerminal(els.terminal, { post: api })
+const terminal = createTerminal(els.terminal, { post: api, report })
 els.sidebarToggle.innerHTML = SIDEBAR_ICON
 els.sidebarFold.innerHTML = FOLD_ICON
 const layout = createLayout({ sidebar: els.sidebar, handle: els.sidebarHandle, toggle: els.sidebarToggle, fold: els.sidebarFold })
@@ -176,7 +187,10 @@ async function loadSessions() {
     contextWindow = sessions.find((s) => s.window)?.window ?? contextWindow
     if (current?.context) {
       const session = sessions.find((s) => s.id === current.id)
-      if (session) session.context = current.context
+      if (session) {
+        session.context = current.context
+        session.estimated = current.estimated
+      }
     }
     renderSessions()
     if (current) updateHeader(sessions.find((s) => s.id === current.id) ?? current.meta)
@@ -227,7 +241,7 @@ function sessionRow(s) {
   const bar = span('ctx', '')
   bar.append(span('fill', ''))
   row.append(link, actions, bar)
-  paintRowContext(row, s.context)
+  paintRowContext(row, s.context, s.estimated)
   row.addEventListener('mouseleave', () => actions.querySelectorAll('button.armed').forEach(disarm))
   return row
 }
@@ -242,36 +256,43 @@ function ratioOf(tokens) {
   return tokens && contextWindow ? tokens / contextWindow : 0
 }
 
-function contextLabel(tokens) {
-  return `${short(tokens)} / ${short(contextWindow)}, ${Math.round(ratioOf(tokens) * 100)}%`
+function contextLabel(tokens, estimated) {
+  return `${estimated ? '~' : ''}${short(tokens)} / ${short(contextWindow)}, ${Math.round(ratioOf(tokens) * 100)}%`
 }
 
-function paintMeter(meter, tokens) {
+function paintMeter(meter, tokens, estimated) {
   const ratio = ratioOf(tokens)
   meter.classList.toggle('high', ratio >= HIGH_CONTEXT)
+  meter.classList.toggle('estimated', Boolean(estimated))
   meter.querySelector('.fill').style.width = `${Math.min(100, ratio * 100).toFixed(1)}%`
 }
 
-function paintRowContext(row, tokens) {
+function paintRowContext(row, tokens, estimated) {
   const bar = row.querySelector(':scope > .ctx')
   bar.hidden = !ratioOf(tokens)
-  paintMeter(bar, tokens)
-  row.querySelector(':scope > a').title = tokens ? `Context ${contextLabel(tokens)}` : ''
+  paintMeter(bar, tokens, estimated)
+  row.querySelector(':scope > a').title = tokens ? `Context ${contextLabel(tokens, estimated)}${estimated ? ', estimated after compaction' : ''}` : ''
 }
 
-function showContext(tokens) {
+function showContext(tokens, estimated) {
   if (!current) return
   current.context = tokens
+  current.estimated = estimated
   els.context.hidden = !ratioOf(tokens)
   if (tokens) {
-    paintMeter(els.context, tokens)
-    els.context.querySelector('.label').textContent = contextLabel(tokens)
-    els.context.title = `Context window: ${tokens.toLocaleString()} of ${contextWindow.toLocaleString()} tokens, as of the last reply`
+    paintMeter(els.context, tokens, estimated)
+    els.context.querySelector('.label').textContent = contextLabel(tokens, estimated)
+    els.context.title = estimated
+      ? `Context window: about ${tokens.toLocaleString()} of ${contextWindow.toLocaleString()} tokens, estimated after compaction until Claude's next reply`
+      : `Context window: ${tokens.toLocaleString()} of ${contextWindow.toLocaleString()} tokens, as of the last reply`
   }
   const session = sessions.find((s) => s.id === current.id)
-  if (session) session.context = tokens
+  if (session) {
+    session.context = tokens
+    session.estimated = estimated
+  }
   const row = els.sessions.querySelector(`.row[data-id="${CSS.escape(current.id)}"]`)
-  if (row) paintRowContext(row, tokens)
+  if (row) paintRowContext(row, tokens, estimated)
 }
 
 function paintDelete(button, session) {
@@ -448,26 +469,42 @@ function open(id) {
   els.context.hidden = true
   els.title.textContent = 'Loading'
   const source = new EventSource(`/api/sessions/${encodeURIComponent(id)}/events`)
-  current = { id, source, lastSeq: -1, meta: null, chat: null }
+  current = { id, source, lastSeq: -1, firstSeq: Infinity, older: false, meta: null, chat: null, lost: false }
+  paintOlder()
   prompt.reset(localStorage.getItem(DRAFT_STORE + id) ?? '')
   showChat({ joined: false, state: 'closed', leaving: false, draft: '', asks: [], error: '' })
   paintChip()
   renderSessions()
+  const session = current
   source.addEventListener('snapshot', (event) => {
     const data = JSON.parse(event.data)
     current.meta = data.meta
     contextWindow = data.meta.window ?? contextWindow
     updateHeader(data.meta)
-    replace(data.entries)
-    showContext(data.context)
+    replace(data.entries, data.older)
+    showContext(data.context, data.estimated)
   })
-  source.addEventListener('context', (event) => showContext(JSON.parse(event.data).tokens))
+  source.addEventListener('context', (event) => {
+    const data = JSON.parse(event.data)
+    showContext(data.tokens, data.estimated)
+  })
   source.addEventListener('append', (event) => append(JSON.parse(event.data).entries, false))
-  source.addEventListener('reset', (event) => replace(JSON.parse(event.data).entries))
+  source.addEventListener('reset', (event) => {
+    const data = JSON.parse(event.data)
+    replace(data.entries, data.older)
+  })
   source.addEventListener('remove', (event) => remove(JSON.parse(event.data).ids))
   source.addEventListener('chat', (event) => showChat(JSON.parse(event.data)))
-  source.onopen = () => (els.status.textContent = 'live')
-  source.onerror = () => (els.status.textContent = 'reconnecting')
+  source.onopen = () => {
+    els.status.textContent = 'live'
+    if (session.lost) report('session', 'live again after a lost connection', session.id)
+    session.lost = false
+  }
+  source.onerror = () => {
+    els.status.textContent = 'reconnecting'
+    if (!session.lost) report('session', 'connection lost, reconnecting', session.id)
+    session.lost = true
+  }
 }
 
 function updateHeader(meta) {
@@ -488,10 +525,96 @@ function paintDock() {
   els.dock.hidden = !current || Boolean(current.meta?.archivedAt)
 }
 
-function replace(entries) {
+function replace(entries, older) {
   els.entries.replaceChildren()
   current.lastSeq = -1
+  current.firstSeq = entries[0]?.seq ?? Infinity
+  current.older = Boolean(older)
   append(entries, true)
+  paintOlder()
+  requestAnimationFrame(nearTop)
+}
+
+function paintOlder() {
+  els.older.hidden = !current?.older
+}
+
+function nearTop() {
+  if (!current?.older || els.older.hidden) return
+  if (els.older.getBoundingClientRect().bottom > els.reading.getBoundingClientRect().top - OLDER_MARGIN_PX) void loadOlder()
+}
+
+async function loadOlder() {
+  if (!current?.older || current.loadingOlder) return false
+  const session = current
+  session.loadingOlder = true
+  els.older.classList.add('loading')
+  const path = `/api/sessions/${encodeURIComponent(session.id)}/entries?before=${session.firstSeq}`
+  const data = await fetch(path)
+    .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+    .catch((error) => {
+      report('session', `earlier entries did not load: ${error.message}`, session.id)
+      return null
+    })
+  session.loadingOlder = false
+  els.older.classList.remove('loading')
+  if (current !== session || !data) return false
+  session.older = data.older
+  prepend(data.entries)
+  paintOlder()
+  requestAnimationFrame(nearTop)
+  return true
+}
+
+function prepend(entries) {
+  const fresh = entries.filter((entry) => entry.seq < current.firstSeq)
+  if (!fresh.length) return
+  const anchor = els.entries.querySelector(':scope > article')
+  const before = anchor?.getBoundingClientRect().top
+  const articles = fresh.map(entryElement)
+  current.firstSeq = fresh[0].seq
+  els.entries.prepend(...articles)
+  markRollable(articles)
+  if (anchor) els.reading.scrollTop += anchor.getBoundingClientRect().top - before
+  repliesChanged()
+}
+
+function report(area, message, id = current?.id ?? '') {
+  if (!token) return
+  void fetch('/api/log', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-viewer-token': token },
+    body: JSON.stringify({ area, id, message }),
+    keepalive: true,
+  }).catch(() => undefined)
+}
+
+async function ensureMarkdown(articles) {
+  const missing = articles.filter((article) => !sources.has(article))
+  if (!missing.length || !current) return true
+  const session = current
+  const ids = missing.map((article) => article.dataset.id)
+  const path = `/api/sessions/${encodeURIComponent(session.id)}/markdown?ids=${ids.map(encodeURIComponent).join(',')}`
+  const data = await fetch(path)
+    .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+    .catch((error) => {
+      report('session', `Markdown did not load: ${error.message}`, session.id)
+      return null
+    })
+  if (!data) return false
+  for (const article of missing) {
+    const text = data.markdown[article.dataset.id]
+    if (typeof text === 'string') sources.set(article, text)
+  }
+  return missing.every((article) => sources.has(article))
+}
+
+function replyArticles(replyId) {
+  return replies(current?.id).find((reply) => reply.id === replyId)?.parts ?? []
+}
+
+async function ensureReply(replyId) {
+  return replyId ? ensureMarkdown(replyArticles(replyId)) : true
 }
 
 function nearBottom() {
@@ -505,6 +628,7 @@ function append(entries, jump) {
   for (const entry of entries) {
     if (entry.seq <= current.lastSeq) continue
     current.lastSeq = entry.seq
+    if (!Number.isFinite(current.firstSeq)) current.firstSeq = entry.seq
     const article = entryElement(entry)
     added.push(article)
     fragment.append(article)
@@ -521,6 +645,19 @@ function remove(ids) {
 }
 
 function repliesChanged() {
+  if (expanded) {
+    const shownId = annotator.shownKey().split(' ')[0]
+    const needed = [...replyArticles(shownId), ...(replies(current?.id).at(-1)?.parts ?? [])]
+    if (needed.some((article) => !sources.has(article))) {
+      const session = current
+      void ensureMarkdown(needed).then(() => current === session && expanded && syncReplies())
+      return paintNoted()
+    }
+  }
+  syncReplies()
+}
+
+function syncReplies() {
   annotator.sync()
   place()
   paintNoted()
@@ -552,6 +689,7 @@ function replies(id) {
   return groups.map(({ id, ts, parts }) => ({
     id,
     ts,
+    parts,
     key: parts.map((article) => article.dataset.id).join(' '),
     get text() {
       return parts.map((article) => sources.get(article) ?? '').join('\n\n')
@@ -620,6 +758,7 @@ function entryElement(entry) {
   article.className = `entry ${entry.kind}`
   article.dataset.id = entry.id
   article.dataset.lines = entry.lines
+  article.dataset.rows = entry.rows ?? entry.lines
   article.dataset.ts = entry.ts ?? ''
   if (entry.kind === 'event') return eventElement(article, entry)
   const header = document.createElement('header')
@@ -645,7 +784,7 @@ function entryElement(entry) {
     footer.append(notes)
   }
   article.append(header, body, footer)
-  sources.set(article, entry.markdown ?? '')
+  if (typeof entry.markdown === 'string') sources.set(article, entry.markdown)
   return article
 }
 
@@ -677,12 +816,12 @@ function eventElement(article, entry) {
   body.innerHTML = entry.html
   if (entry.ts) body.append(span('when', stamp(entry.ts)))
   article.append(body)
-  sources.set(article, entry.markdown ?? '')
+  if (typeof entry.markdown === 'string') sources.set(article, entry.markdown)
   return article
 }
 
 function markRollable(articles) {
-  const big = articles.filter((article) => article.querySelector(':scope > .body').scrollHeight > ROLLABLE_PX)
+  const big = articles.filter((article) => article.querySelector(':scope > header') && Number(article.dataset.rows) > ROLLABLE_ROWS)
   for (const article of big) {
     // Claude's replies and your own prompts start open; tool output, events and other prompts start rolled up.
     const rolled = !article.classList.contains('reply') && !article.classList.contains('own')
@@ -996,10 +1135,15 @@ function unplace() {
 
 // Opens the notes view where the reply stands: the last reply, or the one whose notes icon was clicked, also while the
 // view is open on another reply.
-function expand(target) {
-  if (!current || current.meta?.archivedAt) return
+async function expand(target) {
+  if (!current || current.meta?.archivedAt || expanding) return
+  if (expanded && !target) return
+  const session = current
+  expanding = true
+  await ensureReply(target ?? replies(session.id).at(-1)?.id)
+  expanding = false
+  if (current !== session) return
   const opening = !expanded
-  if (!opening && !target) return
   expanded = true
   annotator.open(target)
   const stick = opening && annotator.onLast() && nearBottom()
@@ -1079,6 +1223,16 @@ async function copyText(text) {
   }
 }
 
+async function copyMarkdown(article) {
+  if (sources.has(article)) return copyText(sources.get(article))
+  const text = ensureMarkdown([article]).then(() => sources.get(article) ?? '')
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })])
+  } catch {
+    await copyText(await text)
+  }
+}
+
 function flash(button) {
   button.classList.add('done')
   setTimeout(() => button.classList.remove('done'), 1200)
@@ -1087,7 +1241,7 @@ function flash(button) {
 document.addEventListener('click', async (event) => {
   const copyEntry = event.target.closest('button.copy-entry')
   if (copyEntry) {
-    await copyText(sources.get(copyEntry.closest('article')) ?? '')
+    await copyMarkdown(copyEntry.closest('article'))
     return flash(copyEntry)
   }
   const notesEntry = event.target.closest('button.notes-entry')
@@ -1162,11 +1316,47 @@ async function showVersion() {
     .catch(() => null)
   if (!info?.version) return
   const footer = $('version')
-  footer.textContent = [`v${info.version}`, info.commit, info.changed ? 'local changes' : ''].filter(Boolean).join(' · ')
-  footer.title = `code-web-companion ${info.version}${info.commit ? `, commit ${info.commit} from ${info.date}` : ''}${info.changed ? ', with uncommitted changes' : ''}`
+  const after = info.ahead ? `, ${info.ahead} commit${info.ahead === 1 ? '' : 's'} after the v${info.version} tag` : ''
+  footer.textContent = [`v${info.version}${info.ahead ? `+${info.ahead}` : ''}`, info.commit, info.changed ? 'local changes' : ''].filter(Boolean).join(' · ')
+  footer.title = `code-web-companion ${info.version}${after}${info.commit ? `, commit ${info.commit} from ${info.date}` : ''}${info.changed ? ', with uncommitted changes' : ''}`
 }
 
-els.reading.addEventListener('scroll', () => (pinned = atBottom()), { passive: true })
+let toBottomFrame = 0
+function scheduleToBottom() {
+  if (toBottomFrame) return
+  toBottomFrame = requestAnimationFrame(() => {
+    toBottomFrame = 0
+    paintToBottom()
+  })
+}
+
+function paintToBottom() {
+  const far = Boolean(current) && els.reading.scrollHeight - els.reading.scrollTop - els.reading.clientHeight > TO_BOTTOM_PX
+  els.toBottom.hidden = !far
+  if (!far) return
+  const area = viewport()
+  els.toBottom.style.left = `${(area.left + area.right) / 2}px`
+  els.toBottom.style.top = `${area.bottom - TO_BOTTOM_GAP}px`
+}
+
+els.toBottom.innerHTML = DOWN_ICON
+els.toBottom.addEventListener('click', () => els.reading.scrollTo({ top: els.reading.scrollHeight, behavior: 'smooth' }))
+els.older.addEventListener('click', () => void loadOlder())
+new IntersectionObserver((items) => items.some((item) => item.isIntersecting) && void loadOlder(), {
+  root: els.reading,
+  rootMargin: `${OLDER_MARGIN_PX}px 0px 0px 0px`,
+}).observe(els.older)
+els.reading.addEventListener(
+  'scroll',
+  () => {
+    pinned = atBottom()
+    scheduleToBottom()
+  },
+  { passive: true },
+)
+new ResizeObserver(scheduleToBottom).observe(els.reading)
+new ResizeObserver(scheduleToBottom).observe(els.dock)
+new ResizeObserver(scheduleToBottom).observe(els.entries)
 new ResizeObserver(() => expanded && pinned && (els.reading.scrollTop = els.reading.scrollHeight)).observe(annotator.panel)
 
 els.filter.addEventListener('input', renderSessions)

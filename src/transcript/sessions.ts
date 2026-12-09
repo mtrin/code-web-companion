@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { isHumanPrompt, latestContext, parseLine, promptText, type RawRecord } from './parse.ts'
+import { contextOverhead, isHumanPrompt, latestContext, parseLine, promptText, smallerGap, type RawRecord } from './parse.ts'
 import { readWindow } from './reader.ts'
 import type { SessionFile, SessionMeta } from './types.ts'
 
@@ -80,7 +80,9 @@ export class SessionIndex {
     if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) return cached
     const head = (await readWindow(file.path, 0, HEAD_BYTES)).map(parseLine)
     const tail = file.size > HEAD_BYTES ? (await readWindow(file.path, file.size - TAIL_BYTES, TAIL_BYTES)).map(parseLine) : head
-    const meta = { ...file, title: title(tail, head) || file.id, cwd: head.find((record) => record?.cwd)?.cwd ?? '', context: latestContext(tail) }
+    const overhead = smallerGap(contextOverhead(head, true), contextOverhead(tail, false))
+    const context = latestContext(tail, overhead)
+    const meta = { ...file, title: title(tail, head) || file.id, cwd: head.find((record) => record?.cwd)?.cwd ?? '', context }
     this.cache.set(file.path, meta)
     return meta
   }

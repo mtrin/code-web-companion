@@ -25,6 +25,7 @@ import { HIGHLIGHT, createNoteEditor } from './prompt.js'
 
 const COLORS = 5
 const DRAG_PX = 4
+const HOLD_MS = 400
 const ARM_MS = 4000
 const STORE = 'code-web-companion:notes:'
 const LOOK_STORE = 'code-web-companion:look'
@@ -34,9 +35,11 @@ const MARKERS = /^\s*(?:>\s*)*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?/
 const FENCE = /^\s*(```|~~~)/
 const STRAY_CLOSE = /^[*_~]+(?=\s)/
 const STRAY_OPEN = /^[*_~]+(?=\s|$)/
-const CLAUSE = /[,;:](?=\s)|\s[—–]\s|[()]/g
+const CLAUSE = /[,;:](?=\s)|\s[-–-]\s|\s(?:->|=>|<-)\s|\s?[→⇒←]\s?|[()]|\n/g
+const EMPHASIS = ['**', '__', '~~', '*', '_']
 const LITERAL = new Set(['InlineCode', 'Link', 'Image', 'Autolink', 'URL'])
 const BLOCKS = new Set(['BulletList', 'OrderedList', 'Blockquote'])
+const TABLE_ROWS = new Set(['TableRow', 'TableHeader'])
 const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' })
 const words = new Intl.Segmenter(undefined, { granularity: 'word' })
 
@@ -108,27 +111,56 @@ function codeLevels(state, node, pos) {
   const line = state.doc.lineAt(pos)
   const body = node.getChild('CodeText') ?? node
   const block = trimmed(state, body.from, body.to)
-  return FENCE.test(line.text) ? [block] : [wordAt(state, pos), trimmed(state, line.from, line.to), block]
+  return FENCE.test(line.text) ? [block] : [trimmed(state, line.from, line.to), block]
 }
 
-// The part of a sentence between its commas, semicolons, colons, dashes or brackets. Those inside inline code, links
-// and URLs do not count.
+// The part of a sentence between its commas, semicolons, colons, spaced dashes and hyphens, arrows, brackets and line
+// breaks, or after a bold lead-in at the start of a line. Those inside inline code, links and URLs do not count.
 function clauseUnit(state, sentence, pos) {
   if (!sentence) return null
   const tree = treeOf(state)
   const text = state.sliceDoc(sentence.from, sentence.to)
-  let start = 0
-  let end = text.length
+  const breaks = []
   for (const match of text.matchAll(CLAUSE)) {
     const at = sentence.from + match.index
-    if (literal(tree, at)) continue
-    if (at + match[0].length <= pos) start = match.index + match[0].length
-    else if (at >= pos) {
-      end = match.index
+    if (!literal(tree, at)) breaks.push([at, at + match[0].length])
+  }
+  tree.iterate({
+    from: sentence.from,
+    to: sentence.to,
+    enter: (node) => {
+      if (node.name === 'StrongEmphasis' && node.to < sentence.to && leads(state, node.from)) breaks.push([node.to, node.to])
+    },
+  })
+  breaks.sort((a, b) => a[0] - b[0])
+  let start = sentence.from
+  let end = sentence.to
+  for (const [from, to] of breaks) {
+    if (to <= pos) start = Math.max(start, to)
+    else if (from >= pos) {
+      end = Math.min(end, from)
       break
     }
   }
-  return trimmed(state, sentence.from + start, sentence.from + end)
+  return balanced(state, start, end)
+}
+
+function leads(state, pos) {
+  const line = state.doc.lineAt(pos)
+  const before = state.sliceDoc(line.from, pos)
+  return before.match(MARKERS)[0].length === before.length
+}
+
+function balanced(state, from, to) {
+  let start = from
+  let end = to
+  for (const mark of EMPHASIS) {
+    const text = state.sliceDoc(start, end)
+    if ((text.split(mark).length - 1) % 2 === 0) continue
+    if (text.startsWith(mark)) start += mark.length
+    else if (text.endsWith(mark)) end -= mark.length
+  }
+  return trimmed(state, start, end)
 }
 
 function literal(tree, pos) {
@@ -136,8 +168,47 @@ function literal(tree, pos) {
   return false
 }
 
-function blockAround(node) {
-  for (let parent = node.parent; parent; parent = parent.parent) if (BLOCKS.has(parent.name)) return parent
+function containers(state, node) {
+  const units = []
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.name === 'ListItem') {
+      const mark = parent.getChild('ListMark')
+      units.push(trimmed(state, mark ? mark.to : parent.from, parent.to))
+    } else if (BLOCKS.has(parent.name)) units.push(trimmed(state, parent.from, parent.to))
+  }
+  return units
+}
+
+function paragraphLevels(state, node, pos) {
+  const sentence = sentenceUnit(state, node.from, node.to, pos)
+  return [clauseUnit(state, sentence, pos), sentence, trimmed(state, node.from, node.to), ...containers(state, node)]
+}
+
+function nearestCell(row, pos) {
+  let best = null
+  let distance = Infinity
+  for (let child = row.firstChild; child; child = child.nextSibling) {
+    if (child.name !== 'TableCell') continue
+    const away = pos < child.from ? child.from - pos : pos > child.to ? pos - child.to : 0
+    if (away < distance) {
+      best = child
+      distance = away
+    }
+  }
+  return best
+}
+
+function cellLevels(state, cell, pos) {
+  const row = cell.parent ?? cell
+  const table = row.parent ?? row
+  const at = Math.min(Math.max(pos, cell.from), cell.to)
+  const sentence = sentenceUnit(state, cell.from, cell.to, at)
+  return [clauseUnit(state, sentence, at), sentence, trimmed(state, cell.from, cell.to), trimmed(state, row.from, row.to), trimmed(state, table.from, table.to)]
+}
+
+function rowOf(node) {
+  if (TABLE_ROWS.has(node.name)) return node
+  if (node.name === 'TableDelimiter' && TABLE_ROWS.has(node.parent?.name)) return node.parent
   return null
 }
 
@@ -159,33 +230,28 @@ function sentenceUnit(state, from, to, pos) {
   return trimmed(state, start + lead, end + tail)
 }
 
-// The steps clicks go through at pos, smallest first: the word, clause, sentence and paragraph, then the list or quote
-// around it. A table goes word, cell, row, table; code goes word, line, block.
+// The steps clicks go through at pos, smallest first: the clause, sentence and paragraph, then each list item, list
+// and quote around it. A table cell goes clause, sentence, cell, row, table; code goes line, block. Holding the button
+// selects the word instead.
 function levelsAt(state, pos) {
   const tree = treeOf(state)
   for (const side of [1, -1]) {
     for (let node = tree.resolveInner(pos, side); node; node = node.parent) {
       if (CODE.has(node.name)) return codeLevels(state, node, pos)
-      if (node.name === 'TableCell') {
-        const row = node.parent ?? node
-        const table = row.parent ?? row
-        return [wordAt(state, pos), trimmed(state, node.from, node.to), trimmed(state, row.from, row.to), trimmed(state, table.from, table.to)]
+      if (node.name === 'TableCell') return cellLevels(state, node, pos)
+      const row = rowOf(node)
+      const cell = row && nearestCell(row, pos)
+      if (cell) return cellLevels(state, cell, pos)
+      if (HEADING.test(node.name)) {
+        const heading = headingUnit(state, node)
+        return [clauseUnit(state, heading, pos), heading]
       }
-      if (HEADING.test(node.name)) return [wordAt(state, pos), headingUnit(state, node)]
-      if (node.name === 'Paragraph') {
-        const sentence = sentenceUnit(state, node.from, node.to, pos)
-        const block = blockAround(node)
-        return [
-          wordAt(state, pos),
-          clauseUnit(state, sentence, pos),
-          sentence,
-          trimmed(state, node.from, node.to),
-          block && trimmed(state, block.from, block.to),
-        ]
-      }
+      if (node.name === 'Paragraph') return paragraphLevels(state, node, pos)
+      const first = node.name === 'ListItem' ? node.getChild('Paragraph') : null
+      if (first) return paragraphLevels(state, first, Math.max(pos, first.from))
     }
   }
-  return [wordAt(state, pos), lineUnit(state, pos)]
+  return [lineUnit(state, pos)]
 }
 
 // Each step holds the one before it and is bigger; a step that is not, such as a clause that is the whole sentence, is
@@ -229,15 +295,40 @@ export function ordinal(n) {
   return ORDINALS[n - 1] ?? `${n}th`
 }
 
+function wordsBetween(state, anchor, head) {
+  const forward = head >= anchor
+  const first = wordAt(state, anchor)
+  const last = wordAt(state, head)
+  const from = forward ? (first?.from ?? anchor) : (first?.to ?? anchor)
+  const to = forward ? (last?.to ?? head) : (last?.from ?? head)
+  return EditorSelection.single(from, to)
+}
+
 const clickRules = EditorView.mouseSelectionStyle.of((view, event) => {
   if (event.button !== 0 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return null
   const start = view.posAtCoords({ x: event.clientX, y: event.clientY }, false)
   const unit = pickUnit(view.state, start)
   let dragged = false
+  let released = false
+  let held = null
+  const timer = setTimeout(() => {
+    if (dragged || released) return
+    held = wordAt(view.state, start)
+    if (held) view.dispatch({ selection: EditorSelection.single(held.from, held.to), userEvent: 'select.pointer' })
+  }, HOLD_MS)
+  view.dom.ownerDocument.addEventListener(
+    'mouseup',
+    () => {
+      released = true
+      clearTimeout(timer)
+    },
+    { once: true },
+  )
   return {
     get(current) {
       dragged ||= Math.abs(current.clientX - event.clientX) + Math.abs(current.clientY - event.clientY) > DRAG_PX
-      if (dragged) return EditorSelection.single(start, view.posAtCoords({ x: current.clientX, y: current.clientY }, false))
+      if (dragged) return wordsBetween(view.state, start, view.posAtCoords({ x: current.clientX, y: current.clientY }, false))
+      if (held) return EditorSelection.single(held.from, held.to)
       return unit ? EditorSelection.single(unit.from, unit.to) : EditorSelection.single(start)
     },
     update: () => false,
@@ -722,11 +813,19 @@ export function createAnnotator(host) {
     return noteCount(id === session ? store : readStore(id))
   }
 
-  function go(step) {
+  async function go(step) {
     if (view?.state.field(targetField) && noteEditor.text().trim()) return say('Save or close the open note first', true)
-    const list = host.replies(session)
-    const next = list[list.findIndex((item) => item.id === replyId) + step]
-    if (!next) return
+    const at = session
+    let list = host.replies(at)
+    let index = list.findIndex((item) => item.id === replyId)
+    if (step < 0 && index === 0 && host.hasOlder() && (await host.loadOlder())) {
+      list = host.replies(at)
+      index = list.findIndex((item) => item.id === replyId)
+    }
+    const next = list[index + step]
+    if (!next || index < 0) return
+    await host.ready(next.id)
+    if (host.currentId() !== at || session !== at) return
     show(next.id)
     host.moved()
   }
@@ -777,7 +876,7 @@ export function createAnnotator(host) {
   function paintPlace() {
     const list = host.replies(session)
     const index = list.findIndex((item) => item.id === replyId)
-    parts.older.hidden = index <= 0
+    parts.older.hidden = index < 0 || (index === 0 && !host.hasOlder())
     parts.next.hidden = index < 0 || index >= list.length - 1
     const about = onLast() ? null : host.describe(session, replyId)
     parts.title.textContent = onLast() ? 'Last reply' : about ? `Reply on ${about.day} at ${about.time}` : 'Earlier reply'
@@ -849,12 +948,12 @@ export function createAnnotator(host) {
     const here = notes().length
     const elsewhere = count(session) - here
     const plural = (n) => `${n} note${n === 1 ? '' : 's'}`
-    let idle = 'Click for a word, again for its clause, sentence, paragraph and block, or drag. Then type a note'
+    let idle = 'Click for a clause, again for its sentence, paragraph and block. Hold for a word, or drag. Then type a note'
     if (!reply?.text) idle = 'No reply from Claude yet'
     else if (here) {
       const others = elsewhere ? `, ${elsewhere} on other replies` : ''
       idle = `${plural(here)} here${others}. They go out with your message, each with its quote`
-    } else if (elsewhere) idle = `${plural(elsewhere)} on other replies. Click for a word, again for more, or drag`
+    } else if (elsewhere) idle = `${plural(elsewhere)} on other replies. Click for a clause, again for more, hold for a word`
     parts.status.textContent = message?.text ?? idle
     parts.status.classList.toggle('error', Boolean(message?.error))
   }

@@ -6,7 +6,7 @@ const RETRY_MS = 1000
 const RETRIES = 5
 const THEME = { background: '#181818', foreground: '#d4d4d4', cursor: '#d4d4d4', selectionBackground: '#264f78' }
 
-export function createTerminal(container, { post }) {
+export function createTerminal(container, { post, report }) {
   const encoder = new TextEncoder()
   const fit = new FitAddon()
   const term = new Terminal({
@@ -24,6 +24,7 @@ export function createTerminal(container, { post }) {
   let sizeTimer
   let retryTimer
   let retries = 0
+  let dropped = false
 
   // Keys typed in the terminal belong to Claude: the page's own shortcuts never see them.
   container.addEventListener('keydown', (event) => event.stopPropagation())
@@ -40,6 +41,7 @@ export function createTerminal(container, { post }) {
     hide()
     name = next
     retries = 0
+    dropped = false
     term.reset()
     connect()
   }
@@ -48,7 +50,9 @@ export function createTerminal(container, { post }) {
     source = new EventSource(`/api/tmux/${encodeURIComponent(name)}/stream`)
     source.addEventListener('screen', (event) => {
       const { data, cols, rows } = JSON.parse(event.data)
+      if (retries || dropped) report('terminal', `connected again after ${retries} ${retries === 1 ? 'retry' : 'retries'}`, name)
       retries = 0
+      dropped = false
       term.reset()
       follow(cols, rows)
       term.write(decode(data))
@@ -60,15 +64,24 @@ export function createTerminal(container, { post }) {
     })
     source.addEventListener('output', (event) => term.write(decode(JSON.parse(event.data).data)))
     source.addEventListener('exit', () => {
+      report('terminal', 'Claude exited', name)
       term.write('\r\n\x1b[2m[Claude exited]\x1b[0m\r\n')
       hide()
     })
     // A refused stream (the session is gone or not there yet) is not retried by EventSource itself.
     source.addEventListener('error', () => {
-      if (source?.readyState !== EventSource.CLOSED) return
+      if (source?.readyState !== EventSource.CLOSED) {
+        if (!dropped) report('terminal', 'stream dropped, the browser is reconnecting', name)
+        dropped = true
+        return
+      }
       source = null
+      if (!retries) report('terminal', 'stream refused, retrying', name)
       if (retries++ < RETRIES) retryTimer = setTimeout(() => name && !source && connect(), RETRY_MS)
-      else term.write('\r\n\x1b[2m[The terminal is not available. Close the panel and open it again.]\x1b[0m\r\n')
+      else {
+        report('terminal', `gave up after ${RETRIES} retries`, name)
+        term.write('\r\n\x1b[2m[The terminal is not available. Close the panel and open it again.]\x1b[0m\r\n')
+      }
     })
   }
 

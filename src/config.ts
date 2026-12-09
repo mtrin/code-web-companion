@@ -6,6 +6,10 @@ const home = env.HOME ?? ''
 const TMUX_PATHS = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/home/linuxbrew/.linuxbrew/bin/tmux']
 const NATIVE_CLAUDE = path.join(home, '.local', 'bin', 'claude')
 const list = (value: string | undefined, separator: RegExp) => (value ?? '').split(separator).filter(Boolean)
+const LOG_DIR =
+  process.platform === 'darwin'
+    ? path.join(home, 'Library', 'Logs', 'code-web-companion')
+    : path.join(env.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'code-web-companion')
 
 export const config = {
   host: env.HOST ?? '127.0.0.1',
@@ -25,6 +29,7 @@ export const config = {
   citeRoots: list(env.CITE_ROOTS, /:/),
   chatIdleMs: Number(env.CHAT_IDLE_MS ?? 10 * 60_000),
   contextWindow: Number(env.CONTEXT_WINDOW ?? 1_000_000),
+  logFile: env.LOG_FILE ?? path.join(LOG_DIR, 'events.log'),
   appRoot: path.resolve(import.meta.dirname, '..'),
 }
 
@@ -48,4 +53,5 @@ export const CONFIG_KEYS = [
   'CITE_ROOTS',
   'CHAT_IDLE_MS',
   'CONTEXT_WINDOW',
+  'LOG_FILE',
 ]

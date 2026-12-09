@@ -1,4 +1,4 @@
-import type { Entry } from './types.ts'
+import type { Context, Entry } from './types.ts'
 
 interface Option {
   label?: string
@@ -97,13 +97,40 @@ export function contextTokens(record: RawRecord): number {
   return (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0)
 }
 
-export function latestContext(records: (RawRecord | null)[]): number {
+export function compactedTokens(record: RawRecord): number {
+  if (record.subtype !== 'compact_boundary' || record.isSidechain) return 0
+  return record.compactMetadata?.postTokens ?? 0
+}
+
+export function contextOverhead(records: (RawRecord | null)[], fromStart: boolean): number {
+  let best = 0
+  let post = fromStart ? 0 : -1
+  for (const record of records) {
+    if (!record) continue
+    const compacted = compactedTokens(record)
+    if (compacted) post = compacted
+    const tokens = contextTokens(record)
+    if (!tokens || post < 0) continue
+    best = smallerGap(best, tokens - post)
+    post = -1
+  }
+  return best
+}
+
+export function smallerGap(best: number, gap: number): number {
+  return gap > 0 && (!best || gap < best) ? gap : best
+}
+
+export function latestContext(records: (RawRecord | null)[], base: number): Context {
   for (let index = records.length - 1; index >= 0; index--) {
     const record = records[index]
-    const tokens = record ? contextTokens(record) : 0
-    if (tokens) return tokens
+    if (!record) continue
+    const tokens = contextTokens(record)
+    if (tokens) return { tokens, estimated: false }
+    const compacted = compactedTokens(record)
+    if (compacted) return { tokens: compacted + base, estimated: true }
   }
-  return 0
+  return { tokens: 0, estimated: false }
 }
 
 export function isHumanPrompt(record: RawRecord): boolean {

@@ -7,6 +7,7 @@ export interface Version {
   commit: string
   date: string
   changed: boolean
+  ahead: number
 }
 
 const GIT_TIMEOUT_MS = 5000
@@ -15,9 +16,14 @@ export async function readVersion(appRoot: string): Promise<Version> {
   const pkg = await readFile(path.join(appRoot, 'package.json'), 'utf8')
     .then((text) => JSON.parse(text) as { version?: string })
     .catch(() => ({ version: '' }))
-  const [log, status] = await Promise.all([git(appRoot, ['log', '-1', '--format=%h %cs']), git(appRoot, ['status', '--porcelain', '--untracked-files=no'])])
+  const version = pkg.version ?? ''
+  const [log, status, ahead] = await Promise.all([
+    git(appRoot, ['log', '-1', '--format=%h %cs']),
+    git(appRoot, ['status', '--porcelain', '--untracked-files=no']),
+    version ? git(appRoot, ['rev-list', '--count', `v${version}..HEAD`]) : Promise.resolve(''),
+  ])
   const [commit = '', date = ''] = log.trim().split(' ')
-  return { version: pkg.version ?? '', commit, date, changed: Boolean(status.trim()) }
+  return { version, commit, date, changed: Boolean(status.trim()), ahead: Number(ahead.trim()) || 0 }
 }
 
 function git(cwd: string, args: string[]): Promise<string> {

@@ -23,6 +23,7 @@ export class ControlClient {
   private rest = Buffer.alloc(0)
   private attached = false
   private ended = false
+  private endReason = ''
   private markReady: () => void = () => undefined
   private failReady: (error: Error) => void = () => undefined
 
@@ -43,6 +44,10 @@ export class ControlClient {
 
   get closed(): boolean {
     return this.ended
+  }
+
+  get reason(): string {
+    return this.endReason
   }
 
   onOutput(listener: (bytes: Buffer) => void): () => void {
@@ -162,6 +167,7 @@ export class ControlClient {
   private end(error: Error): void {
     if (this.ended) return
     this.ended = true
+    this.endReason = error.message
     this.failReady(error)
     for (const waiter of this.pending.splice(0)) waiter.reject(error)
     for (const listener of this.exits) listener()

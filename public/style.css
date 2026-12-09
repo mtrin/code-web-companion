@@ -590,6 +590,69 @@ button.row-action.deleting {
   color: #e5c07b;
 }
 
+#context.estimated .fill,
+#sessions .ctx.estimated .fill {
+  opacity: 0.55;
+}
+
+#older {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 0;
+}
+
+#older[hidden] {
+  display: none;
+}
+
+#older button {
+  padding: 3px 12px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#older button:hover {
+  color: var(--text);
+  border-color: #4a4a4a;
+}
+
+#older.loading button {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+#to-bottom {
+  position: fixed;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: #e0e0e0;
+  background: #2d2d2d;
+  border: 1px solid #484848;
+  border-radius: 50%;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 50%);
+  transform: translate(-50%, -100%);
+  cursor: pointer;
+}
+
+#to-bottom:hover {
+  color: #fff;
+  background: #3a3a3a;
+  border-color: #5a5a5a;
+}
+
+#to-bottom[hidden] {
+  display: none;
+}
+
 #entries {
   max-width: var(--column);
   margin: 0 auto;

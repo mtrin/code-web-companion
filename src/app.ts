@@ -10,7 +10,7 @@ import { ChatRegistry } from './chat/registry.ts'
 import type { Decision } from './chat/types.ts'
 import type { Config } from './config.ts'
 import { deleteSession } from './delete.ts'
-import { logError } from './log.ts'
+import { logError, logEvent } from './log.ts'
 import { createRenderer } from './render/markdown.ts'
 import { createToken, localOnly } from './security.ts'
 import { tmuxRoutes } from './tmux-web/routes.ts'
@@ -18,11 +18,20 @@ import { TmuxWeb } from './tmux-web/server.ts'
 import { FollowerPool, type FollowerEvent } from './transcript/follower.ts'
 import { openSessions, VIEWER_ENTRYPOINT, type OpenSession } from './transcript/open.ts'
 import { isSessionId, SessionIndex } from './transcript/sessions.ts'
-import type { SessionMeta } from './transcript/types.ts'
+import type { RenderedEntry, SessionMeta } from './transcript/types.ts'
 import { readVersion } from './version.ts'
 
 const HEARTBEAT_MS = 20_000
 const MAX_MESSAGE_CHARS = 200_000
+const PAGE_ENTRIES = 100
+const PAGE_MAX_ENTRIES = 400
+const MAX_MARKDOWN_IDS = 500
+const PAGE_LOG_AREA = /^[a-z]{1,16}$/
+const PAGE_LOG_ID = /^[\w.:-]{1,64}$/
+const PAGE_LOG_CHARS = 300
+const PAGE_LOG_PER_MINUTE = 60
+
+type WireEntry = Omit<RenderedEntry, 'markdown'> & { markdown?: string }
 
 export interface Viewer {
   app: Hono
@@ -39,6 +48,8 @@ export async function createApp(config: Config): Promise<Viewer> {
   const hljsCss = await readFile(createRequire(import.meta.url).resolve('highlight.js/styles/github-dark.css'), 'utf8')
   const publicDir = path.relative(process.cwd(), path.join(config.appRoot, 'public')) || '.'
   const version = await readVersion(config.appRoot)
+  logEvent('server', '', `started v${version.version}${version.ahead ? `+${version.ahead}` : ''} at ${version.commit}${version.changed ? ' with local changes' : ''}`)
+  const pageLog = rateLimit(PAGE_LOG_PER_MINUTE, 60_000)
 
   const describe = (meta: SessionMeta, open: Map<string, OpenSession[]>) => {
     const processes = open.get(meta.id) ?? []
@@ -53,7 +64,8 @@ export async function createApp(config: Config): Promise<Viewer> {
       archivedAt: meta.archivedAt ?? null,
       open: elsewhere.length ? (elsewhere.find((entry) => entry.status !== 'idle') ?? elsewhere[0])?.status ?? 'idle' : null,
       chat: chats.summary(meta.id),
-      context: meta.context || null,
+      context: meta.context.tokens || null,
+      estimated: meta.context.estimated,
       window: config.contextWindow,
     }
   }
@@ -90,25 +102,57 @@ export async function createApp(config: Config): Promise<Viewer> {
       const send = (event: string, data: unknown) => {
         chain = chain.then(() => stream.writeSSE({ event, data: JSON.stringify(data) })).catch(() => undefined)
       }
+      const forward = (event: FollowerEvent) => (event.type === 'reset' ? send('reset', pageBefore(event.entries, event.entries.length)) : send(event.type, event))
       const pending: FollowerEvent[] = []
       let live = false
-      const unsubscribe = follower.subscribe((event) => (live ? send(event.type, event) : pending.push(event)))
+      const unsubscribe = follower.subscribe((event) => (live ? forward(event) : pending.push(event)))
       const unchat = chats.subscribe(id, (status) => send('chat', status))
       const heartbeat = setInterval(() => send('ping', {}), HEARTBEAT_MS)
       const closed = new Promise<void>((resolve) => stream.onAbort(resolve))
+      const opened = Date.now()
       try {
         const { entries, context } = await follower.snapshot()
-        send('snapshot', { meta: describe(meta, open), entries, context })
+        const page = pageBefore(entries, entries.length)
+        send('snapshot', { meta: describe(meta, open), ...page, context: context.tokens, estimated: context.estimated })
         send('chat', chats.status(id))
         live = true
-        for (const event of pending) send(event.type, event)
+        for (const event of pending) forward(event)
+        logEvent('session', id, `page opened it: ${page.entries.length} of ${entries.length} entries sent`)
         await closed
       } finally {
+        logEvent('session', id, `page closed it after ${Math.round((Date.now() - opened) / 1000)} s`)
         clearInterval(heartbeat)
         unsubscribe()
         unchat()
       }
     })
+  })
+
+  app.get('/api/sessions/:id/entries', async (c) => {
+    const { meta } = await sessionFor(c)
+    if (!meta) return c.json({ error: 'unknown session' }, 404)
+    const before = Number(c.req.query('before'))
+    if (!Number.isInteger(before)) return c.json({ error: 'invalid position' }, 400)
+    const { entries } = await pool.acquire(meta.path).snapshot()
+    const end = entries.findIndex((entry) => entry.seq >= before)
+    return c.json(pageBefore(entries, end < 0 ? entries.length : end))
+  })
+
+  app.get('/api/sessions/:id/markdown', async (c) => {
+    const { meta } = await sessionFor(c)
+    if (!meta) return c.json({ error: 'unknown session' }, 404)
+    const ids = (c.req.query('ids') ?? '').split(',').filter(Boolean).slice(0, MAX_MARKDOWN_IDS)
+    return c.json({ markdown: await pool.acquire(meta.path).markdown(ids) })
+  })
+
+  app.post('/api/log', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { area?: unknown; id?: unknown; message?: unknown }
+    const area = typeof body.area === 'string' && PAGE_LOG_AREA.test(body.area) ? body.area : ''
+    const message = typeof body.message === 'string' ? body.message.slice(0, PAGE_LOG_CHARS) : ''
+    if (!area || !message) return c.json({ error: 'invalid log line' }, 400)
+    if (!pageLog()) return c.json({ error: 'too many log lines' }, 429)
+    logEvent(`page ${area}`, typeof body.id === 'string' && PAGE_LOG_ID.test(body.id) ? body.id : '', message)
+    return c.json({ ok: true })
   })
 
   app.post('/api/sessions/:id/archive', async (c) => {
@@ -197,6 +241,31 @@ export async function createApp(config: Config): Promise<Viewer> {
   )
 
   return { app, chats }
+}
+
+function pageBefore(entries: RenderedEntry[], end: number): { entries: WireEntry[]; older: boolean } {
+  let start = Math.max(0, end - PAGE_ENTRIES)
+  while (start > 0 && entries[start]?.kind !== 'prompt' && end - start < PAGE_MAX_ENTRIES) start--
+  return { entries: entries.slice(start, end).map(lean), older: start > 0 }
+}
+
+function lean(entry: RenderedEntry): WireEntry {
+  if (entry.kind === 'prompt') return entry
+  const { seq, id, kind, ts, label, lines, rows, html } = entry
+  return { seq, id, kind, ts, label, lines, rows, html }
+}
+
+function rateLimit(limit: number, windowMs: number): () => boolean {
+  let start = 0
+  let count = 0
+  return () => {
+    const now = Date.now()
+    if (now - start > windowMs) {
+      start = now
+      count = 0
+    }
+    return ++count <= limit
+  }
 }
 
 function refuse(c: Context, action: string, error: unknown) {
