@@ -64,6 +64,12 @@ const SAID = 'the user said:\n'
 
 const ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&amp;': '&' }
 
+const TASK_BLOCK = /<task-notification>([\s\S]*?)<\/task-notification>/g
+
+const TASK_FIELD = /<(summary|status|result|subagent_tokens|total_tokens|tool_uses|duration_ms)>([\s\S]*?)<\/\1>/g
+
+const HANDED_BACK = /^This agent's report was delivered to you as a message/
+
 export function parseLine(line: string): RawRecord | null {
   try {
     const value: unknown = JSON.parse(line)
@@ -276,12 +282,46 @@ function promptEntries(record: RawRecord): Entry[] {
   const text = promptText(record)
   if (!text.trim()) return []
   if (OUTPUT_ONLY.test(text)) return outputEntries(record, text)
+  if (record.origin?.kind === 'task-notification' && text.includes('</task-notification>')) return taskEntries(record, text)
   const images = Array.isArray(content) ? content.filter((block) => block.type === 'image').length : 0
   const shell = text.includes('<bash-input>')
   const kind = record.origin?.kind
   const label = shell ? 'You, shell' : record.promptSource === WEB_SOURCE ? 'You, web' : !kind || kind === 'human' ? 'You' : kind
   const note = images ? `${images} image${images > 1 ? 's' : ''} attached` : undefined
   return [{ id: record.uuid ?? '', kind: 'prompt', ts: record.timestamp ?? '', label, format: 'markdown', text: promptBody(text), note }]
+}
+
+// A background task or agent that finished: one line each, from its summary and usage, with any result behind a click.
+// The task and tool use IDs, the output file and the note about repeat notifications are for Claude, so they stay out.
+function taskEntries(record: RawRecord, text: string): Entry[] {
+  const tasks = [...text.matchAll(TASK_BLOCK)].map(([, body = '']) => taskOf(body))
+  const status = tasks.find((task) => task.status && task.status !== 'completed')?.status
+  const rest = text.replace(TASK_BLOCK, '').trim()
+  const detail = [...tasks.map((task) => task.result), rest].filter(Boolean).join('\n\n')
+  const entry: Entry = { id: record.uuid ?? '', kind: 'prompt', ts: record.timestamp ?? '', label: status ? `Task, ${status}` : 'Task', format: 'plain', text: tasks.map((task) => task.line).join('\n') }
+  return [detail ? { ...entry, detail } : entry]
+}
+
+function taskOf(body: string): { line: string; status: string; result: string } {
+  const field: Record<string, string> = {}
+  for (const [, key = '', value = ''] of body.matchAll(TASK_FIELD)) field[key] = value.trim()
+  const status = field.status ?? ''
+  const usage = [
+    field.tool_uses ? `${field.tool_uses} tool ${field.tool_uses === '1' ? 'use' : 'uses'}` : '',
+    (field.subagent_tokens ?? field.total_tokens) ? `${thousands(Number(field.subagent_tokens ?? field.total_tokens))} tokens` : '',
+    field.duration_ms ? duration(Number(field.duration_ms)) : '',
+  ]
+  const summary = field.summary?.replace(/\.$/, '') || `Task ${status || 'finished'}`
+  const result = field.result && !HANDED_BACK.test(field.result) ? field.result : ''
+  return { line: [summary, ...usage].filter(Boolean).join(' · '), status, result }
+}
+
+function duration(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds} s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} min`
+  return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`
 }
 
 function outputEntries(record: RawRecord, text: string): Entry[] {

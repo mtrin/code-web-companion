@@ -71,8 +71,9 @@ export function createRenderer(options: RendererOptions): (entry: Entry, seq: nu
     rows: entry.text.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / WRAP_CHARS)), 0),
     html:
       (entry.format === 'plain' ? plain(entry.text) : md.render(entry.text)) +
-      (entry.note ? `<p class="note">${escape(entry.note)}</p>\n` : ''),
-    markdown: entry.text,
+      (entry.note ? `<p class="note">${escape(entry.note)}</p>\n` : '') +
+      (entry.detail ? `<details class="detail"><summary>Result</summary>\n${md.render(entry.detail)}</details>\n` : ''),
+    markdown: entry.detail ? `${entry.text}\n\n${entry.detail}` : entry.text,
   })
 }
 

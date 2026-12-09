@@ -863,6 +863,30 @@ button.copy-entry.done::after {
   font: 13.5px/1.55 var(--mono);
 }
 
+/* A finished background task or agent: one muted line, with its result behind a click. */
+.entry.task > .body {
+  color: var(--muted);
+}
+
+.entry.task > .body p.text {
+  margin: 8px 0;
+}
+
+.body details.detail {
+  margin: 0 0 8px;
+}
+
+.body details.detail > summary {
+  width: fit-content;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.body details.detail > summary:hover,
+.body details.detail[open] {
+  color: var(--text);
+}
+
 .entry.rolled > .body {
   max-height: 200px;
   overflow: hidden;

@@ -410,9 +410,7 @@ export function createAnnotator(host) {
     'section',
     'annotator',
     `<header class="an-bar">
-      <button type="button" class="an-step" data-act="older" title="Notes on the reply before this one" hidden>Older</button>
       <span class="an-title">Last reply</span>
-      <button type="button" class="an-step" data-act="next" title="Notes on the reply after this one" hidden>Newer</button>
       <span class="an-status"></span>
       <button type="button" class="an-newer" data-act="newer" hidden></button>
       <span class="an-look" role="group" aria-label="How the reply is shown">
@@ -439,8 +437,6 @@ export function createAnnotator(host) {
   const parts = {
     bar: part('.an-bar'),
     title: part('.an-title'),
-    older: part('[data-act="older"]'),
-    next: part('[data-act="next"]'),
     status: part('.an-status'),
     newer: part('.an-newer'),
     editor: part('.an-editor'),
@@ -750,7 +746,8 @@ export function createAnnotator(host) {
   function heading(id, saved) {
     const about = host.describe(session, id)
     const { day, time } = about ?? host.when(saved.ts || new Date().toISOString())
-    const line = `Your reply on ${day} at ${time}${about?.to ? `, to ${about.to}` : ''}:`
+    const answered = about?.to ? `, to ${about.to}` : about?.after ? `, after ${about.after}` : ''
+    const line = `Your reply on ${day} at ${time}${answered}:`
     const which = about?.of ? `Your reply on ${day} at ${time} answers the ${ordinal(about.nth)} of ${about.of} times I wrote ${about.to}.` : ''
     return { line, which }
   }
@@ -813,23 +810,6 @@ export function createAnnotator(host) {
     return noteCount(id === session ? store : readStore(id))
   }
 
-  async function go(step) {
-    if (view?.state.field(targetField) && noteEditor.text().trim()) return say('Save or close the open note first', true)
-    const at = session
-    let list = host.replies(at)
-    let index = list.findIndex((item) => item.id === replyId)
-    if (step < 0 && index === 0 && host.hasOlder() && (await host.loadOlder())) {
-      list = host.replies(at)
-      index = list.findIndex((item) => item.id === replyId)
-    }
-    const next = list[index + step]
-    if (!next || index < 0) return
-    await host.ready(next.id)
-    if (host.currentId() !== at || session !== at) return
-    show(next.id)
-    host.moved()
-  }
-
   function say(text, error = false) {
     message = text ? { text, error } : null
     paintStatus()
@@ -872,16 +852,12 @@ export function createAnnotator(host) {
     paintPop()
   }
 
-  // Which reply this is, and the Older and Newer buttons that move to the replies before and after it.
+  // Which reply this is, with what it answered on hover.
   function paintPlace() {
-    const list = host.replies(session)
-    const index = list.findIndex((item) => item.id === replyId)
-    parts.older.hidden = index < 0 || (index === 0 && !host.hasOlder())
-    parts.next.hidden = index < 0 || index >= list.length - 1
     const about = onLast() ? null : host.describe(session, replyId)
     parts.title.textContent = onLast() ? 'Last reply' : about ? `Reply on ${about.day} at ${about.time}` : 'Earlier reply'
     const which = about?.of ? ` (the ${ordinal(about.nth)} of ${about.of} times you wrote that)` : ''
-    parts.title.title = about?.to ? `Claude's reply to ${about.to}${which}` : ''
+    parts.title.title = about?.to ? `Claude's reply to ${about.to}${which}` : about?.after ? `Claude's reply after ${about.after}` : ''
   }
 
   function visibleArea() {
@@ -970,6 +946,37 @@ export function createAnnotator(host) {
     view.requestMeasure()
   }
 
+  // A click on a reply in the reading view carries on here: the text under the pointer is found in this reply, kept
+  // under the pointer, and selected as a click here would select it. Text found more than once is left unselected.
+  function pointAt(spot) {
+    const pos = spotPos(spot)
+    if (pos === null) return
+    const unit = pickUnit(view.state, pos)
+    if (!unit) return
+    view.dispatch({ selection: EditorSelection.single(unit.from, unit.to), userEvent: 'select.pointer' })
+    view.requestMeasure({
+      read: () => view.coordsAtPos(pos, 1),
+      write: (coords) => {
+        if (coords) host.scroller().scrollTop += coords.top - spot.y
+        else setTimeout(() => view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) }))
+        setTimeout(aim)
+      },
+    })
+  }
+
+  function spotPos(spot) {
+    if (!view || !reply || !spot?.text?.trim()) return null
+    const doc = view.state.doc.toString()
+    const index = reply.key.split(' ').indexOf(spot.part)
+    if (index < 0) return null
+    const from = reply.starts?.[index] ?? 0
+    const to = reply.starts?.[index + 1] ?? doc.length
+    const part = doc.slice(from, to)
+    const at = part.indexOf(spot.text)
+    if (at < 0 || part.indexOf(spot.text, at + 1) >= 0) return null
+    return from + at + Math.min(spot.offset, spot.text.length)
+  }
+
   function refresh() {
     const live = host.replies(session).find((item) => item.id === replyId)
     if (!live || live.key === reply.key || live.key === newer?.key) return
@@ -1002,8 +1009,6 @@ export function createAnnotator(host) {
     else if (action === 'remove') removeNote()
     else if (action === 'copy') copy()
     else if (action === 'newer') takeNewer()
-    else if (action === 'older') go(-1)
-    else if (action === 'next') go(1)
     else if (action === 'collapse') host.collapse()
   })
 
@@ -1012,6 +1017,7 @@ export function createAnnotator(host) {
   return {
     panel,
     open,
+    pointAt,
     sync,
     notesText,
     blocked,
