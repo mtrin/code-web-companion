@@ -7,6 +7,7 @@ const COPY_ICON =
   '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
 
 const LINE_HINT = /:(\d+)(?:-\d+)?$/
+const WRAP_CHARS = 100
 
 export interface RendererOptions {
   wslDistro: string
@@ -67,6 +68,7 @@ export function createRenderer(options: RendererOptions): (entry: Entry, seq: nu
     ts: entry.ts,
     label: entry.label,
     lines: entry.text.split('\n').length,
+    rows: entry.text.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / WRAP_CHARS)), 0),
     html:
       (entry.format === 'plain' ? plain(entry.text) : md.render(entry.text)) +
       (entry.note ? `<p class="note">${escape(entry.note)}</p>\n` : ''),

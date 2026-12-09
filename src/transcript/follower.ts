@@ -1,13 +1,13 @@
 import { stat } from 'node:fs/promises'
 import { Branches } from './branches.ts'
-import { contextTokens, createEntryReader, parseLine } from './parse.ts'
+import { compactedTokens, contextTokens, createEntryReader, parseLine, smallerGap } from './parse.ts'
 import { readLines } from './reader.ts'
-import type { Entry, RenderedEntry } from './types.ts'
+import type { Context, Entry, RenderedEntry } from './types.ts'
 
 export type FollowerEvent =
   | { type: 'append' | 'reset'; entries: RenderedEntry[] }
   | { type: 'remove'; ids: string[] }
-  | { type: 'context'; tokens: number }
+  | ({ type: 'context' } & Context)
 type Listener = (event: FollowerEvent) => void
 type Render = (entry: Entry, seq: number) => RenderedEntry
 interface Item {
@@ -20,8 +20,10 @@ const IDLE_DISPOSE_MS = 120_000
 export class Follower {
   private items: Item[] = []
   private shown: RenderedEntry[] = []
-  private usage: { record: string; tokens: number }[] = []
-  private tokens = 0
+  private usage: ({ record: string } & Context)[] = []
+  private overhead = 0
+  private compacted = 0
+  private context: Context = { tokens: 0, estimated: false }
   private readonly branches = new Branches()
   private read = createEntryReader()
   private offset = 0
@@ -45,9 +47,15 @@ export class Follower {
     this.idle = setTimeout(this.onIdle, IDLE_DISPOSE_MS)
   }
 
-  async snapshot(): Promise<{ entries: RenderedEntry[]; context: number }> {
+  async snapshot(): Promise<{ entries: RenderedEntry[]; context: Context }> {
     await this.ready
-    return { entries: this.shown.slice(), context: this.tokens }
+    return { entries: this.shown.slice(), context: this.context }
+  }
+
+  async markdown(ids: string[]): Promise<Record<string, string>> {
+    await this.ready
+    const wanted = new Set(ids)
+    return Object.fromEntries(this.shown.filter((entry) => wanted.has(entry.id)).map((entry) => [entry.id, entry.markdown]))
   }
 
   subscribe(listener: Listener): () => void {
@@ -88,6 +96,8 @@ export class Follower {
       this.offset = 0
       this.items = []
       this.usage = []
+      this.overhead = 0
+      this.compacted = 0
       this.branches.clear()
       this.read = createEntryReader()
     }
@@ -97,17 +107,27 @@ export class Follower {
       if (!record) return
       this.branches.add(record)
       for (const entry of this.read(record)) this.items.push({ record: record.uuid ?? '', entry: this.render(entry, this.seq++) })
+      const compacted = compactedTokens(record)
+      if (compacted) {
+        this.compacted = compacted
+        this.usage.push({ record: record.uuid ?? '', tokens: compacted + this.overhead, estimated: true })
+      }
       const tokens = contextTokens(record)
-      if (tokens) this.usage.push({ record: record.uuid ?? '', tokens })
+      if (tokens) {
+        if (this.compacted >= 0) this.overhead = smallerGap(this.overhead, tokens - this.compacted)
+        this.compacted = -1
+        this.usage.push({ record: record.uuid ?? '', tokens, estimated: false })
+      }
     })
     const before = this.shown
     const live = this.branches.live()
     this.shown = this.items.filter((item) => live(item.record)).map((item) => item.entry)
     const events: FollowerEvent[] = truncated ? [{ type: 'reset', entries: this.shown.slice() }] : changes(before, this.shown)
-    const tokens = this.usage.findLast((item) => live(item.record))?.tokens ?? 0
-    if (tokens !== this.tokens) {
-      this.tokens = tokens
-      events.push({ type: 'context', tokens })
+    const latest = this.usage.findLast((item) => live(item.record))
+    const context = { tokens: latest?.tokens ?? 0, estimated: latest?.estimated ?? false }
+    if (context.tokens !== this.context.tokens || context.estimated !== this.context.estimated) {
+      this.context = context
+      events.push({ type: 'context', ...context })
     }
     return events
   }

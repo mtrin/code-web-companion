@@ -1,5 +1,5 @@
 import type { Config } from '../config.ts'
-import { logError } from '../log.ts'
+import { logError, logEvent } from '../log.ts'
 import { tmuxRunner, type TmuxRun } from '../tmux-web/run.ts'
 import type { TmuxWeb } from '../tmux-web/server.ts'
 import { openSessions, VIEWER_ENTRYPOINT, type OpenSession } from '../transcript/open.ts'
@@ -178,6 +178,7 @@ export class ChatRegistry {
         if (this.links.get(id) !== link) return
         this.links.delete(id)
         const status = link.status()
+        logEvent('chat', id, `${status.mode} link ended${status.error ? `: ${status.error}` : ''}`)
         this.last.set(id, { error: status.error, notice: status.notice })
         this.emit(id, this.status(id))
       },
@@ -186,6 +187,8 @@ export class ChatRegistry {
     this.emit(id, link.status())
     try {
       await link.start()
+      const status = link.status()
+      if (status.joined) logEvent('chat', id, `${status.mode} link started${status.terminal ? ` on ${status.terminal}` : ''}`)
     } catch (error) {
       this.links.delete(id)
       this.last.set(id, { error: error instanceof Error ? error.message : String(error), notice: '' })

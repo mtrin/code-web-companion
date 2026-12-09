@@ -1,8 +1,9 @@
 import path from 'node:path'
 import type { Config } from '../config.ts'
+import { logEvent } from '../log.ts'
 import { processLookup } from '../processes.ts'
 import { tmuxRunner, type TmuxRun } from '../tmux-web/run.ts'
-import { openEntry } from '../transcript/open.ts'
+import { checkEntry } from '../transcript/open.ts'
 import type { ChatLink, ChatState, ChatStatus, Decision, LinkOptions } from './types.ts'
 
 interface TerminalOptions extends LinkOptions {
@@ -23,6 +24,7 @@ const ENTER_DELAY_MS = 200
 const EDITOR_POLL_MS = 50
 const EDITOR_TIMEOUT_MS = 5000
 const EXIT_TIMEOUT_MS = 10_000
+const UNREADABLE_POLLS = 3
 const BUFFER = 'code-web-companion'
 const PAGE_EDITOR = path.join(import.meta.dirname, 'page-editor.sh')
 export const EDITOR_BUFFER_KEY = 'CODE_WEB_BUFFER'
@@ -64,6 +66,7 @@ export class TerminalLink implements ChatLink {
   private exiting = false
   private exitSent = false
   private exitBy = 0
+  private unreadable = 0
 
   constructor(options: TerminalOptions) {
     this.options = options
@@ -202,8 +205,17 @@ export class TerminalLink implements ChatLink {
   private async refresh(): Promise<void> {
     if (this.closed) return
     const { config, pid, id } = this.options
-    const entry = await openEntry(config.registryDir, pid, id)
-    if (!entry) return this.close(this.exiting ? '' : 'The terminal session closed. Join again to chat from here.')
+    const { entry, reason, unreadable } = await checkEntry(config.registryDir, pid, id)
+    if (!entry && unreadable && this.unreadable < UNREADABLE_POLLS) {
+      this.unreadable++
+      logEvent('chat', id, `link kept for now: ${reason}`)
+      return
+    }
+    if (!entry) {
+      logEvent('chat', id, `link closed${this.exiting ? ' after Leave' : ''}: ${reason}`)
+      return this.close(this.exiting ? '' : 'The terminal session closed. Join again to chat from here.')
+    }
+    this.unreadable = 0
     if (this.exitBy && Date.now() > this.exitBy) this.stopExiting('Claude Code did not close after /exit. Leave again, or close it in the terminal panel.')
     const state = STATES[entry.status] ?? 'idle'
     if (state === this.state) return

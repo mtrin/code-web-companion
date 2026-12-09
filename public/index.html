@@ -39,6 +39,7 @@
       </header>
       <div id="frame">
         <div id="reading">
+          <div id="older" hidden><button type="button" title="Load the entries before these. Scrolling up loads them too">Earlier messages</button></div>
           <section id="entries"></section>
           <div id="draft" hidden></div>
           <section id="dock" hidden>
@@ -62,6 +63,7 @@
         </div>
         <section id="terminal" hidden></section>
       </div>
+      <button id="to-bottom" type="button" hidden title="Scroll to the bottom" aria-label="Scroll to the bottom"></button>
     </main>
     <div id="toast" hidden><span id="toast-text"></span><button id="toast-action" type="button" hidden></button></div>
   </body>

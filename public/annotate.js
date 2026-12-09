@@ -722,11 +722,19 @@ export function createAnnotator(host) {
     return noteCount(id === session ? store : readStore(id))
   }
 
-  function go(step) {
+  async function go(step) {
     if (view?.state.field(targetField) && noteEditor.text().trim()) return say('Save or close the open note first', true)
-    const list = host.replies(session)
-    const next = list[list.findIndex((item) => item.id === replyId) + step]
-    if (!next) return
+    const at = session
+    let list = host.replies(at)
+    let index = list.findIndex((item) => item.id === replyId)
+    if (step < 0 && index === 0 && host.hasOlder() && (await host.loadOlder())) {
+      list = host.replies(at)
+      index = list.findIndex((item) => item.id === replyId)
+    }
+    const next = list[index + step]
+    if (!next || index < 0) return
+    await host.ready(next.id)
+    if (host.currentId() !== at || session !== at) return
     show(next.id)
     host.moved()
   }
@@ -777,7 +785,7 @@ export function createAnnotator(host) {
   function paintPlace() {
     const list = host.replies(session)
     const index = list.findIndex((item) => item.id === replyId)
-    parts.older.hidden = index <= 0
+    parts.older.hidden = index < 0 || (index === 0 && !host.hasOlder())
     parts.next.hidden = index < 0 || index >= list.length - 1
     const about = onLast() ? null : host.describe(session, replyId)
     parts.title.textContent = onLast() ? 'Last reply' : about ? `Reply on ${about.day} at ${about.time}` : 'Earlier reply'
