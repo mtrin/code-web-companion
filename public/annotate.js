@@ -764,10 +764,7 @@ export function createAnnotator(host) {
     if (!groups.length) return ''
     const lastId = host.replies(session).at(-1)?.id
     const older = groups.filter(([id]) => id !== lastId).length
-    let intro = 'Notes on your last reply. Each one quotes the part it is about.'
-    if (older && groups.length === 1) intro = 'Notes on one of your earlier replies. Each one quotes the part it is about.'
-    else if (older) intro = `Notes on ${groups.length} of your replies. Each one quotes the part it is about.`
-    const out = [intro]
+    const out = []
     const hidden = []
     let number = 0
     for (const [id, saved] of groups) {
