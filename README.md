@@ -41,8 +41,6 @@ A click selects the clause under the pointer, and each click on the selection gr
 Notes go out with your message. Send posts the notes first, each with its quote, then a `---` line, then the text of the message box:
 
 ```text
-Notes on your last reply. Each one quotes the part it is about.
-
 > It renders replies as Markdown, and it keeps prompts as typed. [1]
 
 Too vague:
@@ -61,8 +59,6 @@ Looks good overall.
 Notes on earlier replies go under a header per reply, oldest first, and the notes end with a comment for Claude:
 
 ```text
-Notes on 2 of your replies. Each one quotes the part it is about.
-
 Your reply on 3 Dec at 00:12, to "go":
 
 > It keeps prompts as typed. [1]

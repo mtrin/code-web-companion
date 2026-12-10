@@ -887,7 +887,8 @@ function entryElement(entry) {
 // A notes message ends its notes with a comment only Claude needs: record IDs, the transcript, and which copy of a
 // repeated quote or prompt you mean. Your prompt shows that comment as a faint label that opens it on a click. Only the
 // page's own comment folds this way; one you write yourself shows as typed, and the copy button copies everything.
-const FOR_CLAUDE = /^Notes on [\s\S]*?\n\n(<!-- For Claude:\n[\s\S]*?\n-->)(?:\n\n---\n\n|$)/
+// Notes start with a quote or a reply header; messages from before 0.5.1 start with a "Notes on" line.
+const FOR_CLAUDE = /^(?:> |Your |Notes on )[\s\S]*?\n\n(<!-- For Claude:\n[\s\S]*?\n-->)(?:\n\n---\n\n|$)/
 
 function foldForClaude(body, source) {
   const comment = FOR_CLAUDE.exec(source ?? '')?.[1]

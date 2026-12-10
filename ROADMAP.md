@@ -41,6 +41,7 @@ A second test checked the editor route the same way, with Claude Code 2.1.332. S
 
 ## tmux
 
+- Keep secrets off the tmux command line. The page starts each Claude session with `tmux new-session` and passes your login shell's environment as `-e NAME=value` arguments, tokens included. The tmux server keeps the command line of the session that started it, so those values show in any process listing, such as `ps` or `systemctl status`, for as long as the server runs, and each later start shows its own values while its client runs. The values could travel in the tmux client's own environment instead, with only the names on the command line through tmux's `update-environment` option, or in a file only you can read that a small wrapper loads before starting Claude.
 - A faster terminal panel. Typing in the panel feels a little slower than in a terminal app, most visibly at the caret. First measure where the time goes: sending the key, tmux and Claude, and drawing. If drawing dominates, switch xterm.js to its GPU renderer, `@xterm/addon-webgl`, which draws on the GPU the way Ghostty does instead of with page elements.
 - The page drives tmux. The page lists tmux sessions and windows with the Claude session running in each, and can bring a window to the front, open, close or rename one. Answering approvals and questions is done through the terminal panel, which shows Claude's real screen, so the page does not need to read Claude Code's screen layout with `tmux capture-pane`.
 
