@@ -208,8 +208,11 @@ async function loadSessions() {
 function renderSessions() {
   els.newSession.classList.toggle('active', Boolean(current?.fresh))
   if (renaming?.element.closest('#sessions')) return
+  // A query that starts like a path, with ~ or /, filters by folder and anything else by title, so a word in every
+  // folder, such as "work" in ~/workspace, still narrows the titles.
   const query = els.filter.value.trim().toLowerCase()
-  const visible = sessions.filter((s) => !query || s.title.toLowerCase().includes(query) || s.cwd.toLowerCase().includes(query))
+  const byFolder = /^[~/]/.test(query)
+  const visible = sessions.filter((s) => !query || (byFolder ? s.cwd : s.title).toLowerCase().includes(query))
   els.sessions.replaceChildren(...visible.map(sessionRow))
 }
 
