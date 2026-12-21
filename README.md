@@ -223,6 +223,8 @@ Every request must name `localhost`, `127.0.0.1` or `[::1]` as its host, which b
 
 The terminal panel can send any key to Claude, including its `!` shell commands, so the page carries the same trust as your terminal. Its input and size routes need the same origin and token checks as every other change. The companion's tmux socket lives in `/tmp/tmux-<uid>/`, which only your user can open. Keep `HOST` at `127.0.0.1`: the page is meant for this machine only.
 
+Your login shell's variables, tokens included, reach a session the page starts through the environment of the tmux command that starts it, which only your user can read. That command's arguments, which every account on the machine can read in a process listing such as `ps`, carry only the variable names. A tmux server started by version 0.5.2 or earlier keeps the values in its process listing until its last session ends.
+
 ## Development
 
 `npm run dev` restarts on file changes, and `npm run check` runs the TypeScript check. Use another port, such as `PORT=7880`, next to a running service. `npm ci` also bundles CodeMirror and xterm.js into `public/vendor` through the `prepare` script; after changing a file in `web/`, run `npm run build`. Code block languages load from `public/vendor/chunks` only when a reply uses them.

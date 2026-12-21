@@ -40,12 +40,22 @@ export class TmuxWeb {
   }
 
   // Starts a detached session whose only pane runs `command` directly, without a shell around it.
+  // The values of `env` stay in the tmux client's own environment, which only your user can read. Its command line, which
+  // every account on the machine can read, carries only their names, and `update-environment` copies those into the session.
   async start(options: StartOptions): Promise<void> {
-    const env = Object.entries(options.env).flatMap(([key, value]) => (ENV_NAME.test(key) && !value.includes('\n') ? ['-e', literal(`${key}=${value}`)] : []))
+    const names = Object.entries(options.env).flatMap(([key, value]) => (ENV_NAME.test(key) && !value.includes('\n') ? [key] : []))
     const size = ['-x', String(options.cols), '-y', String(options.rows)]
     // tmux gives a new pane the PATH of the client that creates it, not the session's, so the client runs with `env` too.
     const run = tmuxRunner(this.bin, ['-L', this.socket, '-f', TMUX_CONFIG], { ...this.env, ...options.env })
-    await run(['new-session', '-d', '-s', options.name, '-c', options.cwd, ...size, ...env, '--', ...options.command.map(literal)])
+    const session = ['new-session', '-d', '-s', options.name, '-c', options.cwd, ...size, '--', ...options.command.map(literal)]
+    // tmux applies `update-environment` on every attach too, and removes listed variables the attaching client lacks, such as
+    // one `environment()` reads back. So the option returns to its default in the same command, and again after a failure,
+    // because tmux skips the rest of a command list once one command fails.
+    const commands = names.length ? ['set', '-ga', 'update-environment', names.join(' '), ';', ...session, ';', 'set', '-gu', 'update-environment'] : session
+    await run(commands).catch(async (error: unknown) => {
+      await this.run(['set', '-gu', 'update-environment']).catch(() => undefined)
+      throw error
+    })
   }
 
   // Every pane on the server; empty when the server is not running.
