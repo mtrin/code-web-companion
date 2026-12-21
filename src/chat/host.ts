@@ -208,7 +208,9 @@ export class ChatHost implements ChatLink {
       if (message.parent_tool_use_id) return
       const event = message.event
       if (event.type === 'message_start') this.setDraft('')
+      else if (event.type === 'content_block_start' && this.draft) this.setDraft(`${this.draft.trimEnd()}\n\n`)
       else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') this.setDraft(this.draft + event.delta.text)
+      else if (event.type === 'content_block_delta' && event.delta.type === 'thinking_delta') this.setDraft(this.draft + event.delta.thinking)
       return
     }
     if (message.type === 'assistant' && !message.parent_tool_use_id) {
@@ -216,10 +218,15 @@ export class ChatHost implements ChatLink {
       this.settleTimer = setTimeout(() => this.setDraft(''), DRAFT_SETTLE_MS)
       return
     }
+    if (message.type === 'system' && message.subtype === 'model_refusal_no_fallback') {
+      this.error = message.content
+      return
+    }
     if (message.type === 'result') {
       this.state = 'idle'
       this.draft = ''
       if (message.subtype !== 'success' && !this.interrupted) this.error = message.errors.join('\n') || message.subtype
+      if (message.subtype === 'success' && message.is_error) this.error ||= message.result
       this.interrupted = false
       this.publishNow()
       if (this.leaving) this.close()

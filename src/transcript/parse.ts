@@ -15,6 +15,7 @@ interface Question {
 interface Block {
   type?: string
   text?: string
+  thinking?: string
   id?: string
   name?: string
   input?: { questions?: Question[]; plan?: unknown }
@@ -161,6 +162,7 @@ function replyEntries(record: RawRecord, asks: Map<string, Block>): Entry[] {
     const id = `${record.uuid}:${index}`
     const ts = record.timestamp ?? ''
     if (block.type === 'text' && block.text?.trim()) return [{ id, kind: 'reply', ts, label: 'Claude', format: 'markdown', text: block.text }]
+    if (block.type === 'thinking' && block.thinking?.trim()) return [{ id, kind: 'output', ts, label: 'Claude, thinking', format: 'markdown', text: block.thinking }]
     if (block.type !== 'tool_use' || !block.id || !ASK_TOOLS.has(block.name ?? '')) return []
     asks.set(block.id, block)
     if (block.name === 'ExitPlanMode') {
