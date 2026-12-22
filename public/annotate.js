@@ -993,6 +993,7 @@ export function createAnnotator(host) {
   }
 
   // Ctrl+click (Cmd on a Mac) on a link opens it, and leaves the selection and any open note as they are.
+  // It opens after the click event, or the browser would see Ctrl held and open the tab in the background.
   function linkAt(event) {
     if (!view || event.button !== 0 || !opens(event) || !event.target.closest('.cm-content')) return null
     const shown = event.target.closest('.cm-md-link')
@@ -1040,7 +1041,7 @@ export function createAnnotator(host) {
       const { url, label } = pressedLink
       pressedLink = null
       const link = linkAt(event)
-      if (link?.url === url && link.label === label) host.openLink(link)
+      if (link?.url === url && link.label === label) setTimeout(() => host.openLink(link))
       return
     }
     const note = event.target.closest('.cm-badge, .an-notes li')
