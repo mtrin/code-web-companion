@@ -724,6 +724,7 @@ input.rename {
 }
 
 #entries {
+  position: relative;
   max-width: var(--column);
   margin: 0 auto;
   padding: 12px 32px 48px;
@@ -1222,8 +1223,15 @@ button.copy.done::after {
   font-size: 12px;
 }
 
+/* The reply the notes view stands in for keeps its layout, unseen, so the notes view can match its tables. */
 .entry.morphed {
-  display: none;
+  position: absolute;
+  right: 32px;
+  left: 32px;
+  height: 0;
+  margin: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 #chat-state {

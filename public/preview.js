@@ -12,11 +12,21 @@ import {
 import { hint } from './keys.js'
 import { CODE_STYLES } from './prompt.js'
 
-const LIST_EM = 1.7
-const QUOTE_PX = 16
+// Sizes of the reading view, from style.css and the browser's own list style, so a line stands in the same place in both.
+const LIST_PX = 40
+const QUOTE_PX = 18
+const TEXT_GAP = 15
+const CODE_GAP = 14
+const RULE_GAP = 18
+const HEADING_PX = [22.5, 19.5, 16.8]
+const CODE_EDGE = 19
+const CODE_EDGE_NAMED = 29
+const CODE_LINE = 21.6
 const CELL_CAP = 60
 const HEADING = /^(?:ATX|Setext)Heading(\d)$/
 const LISTS = new Set(['BulletList', 'OrderedList'])
+const BLOCKS = new Set(['Paragraph', 'HTMLBlock', 'FencedCode', 'CodeBlock', 'Table', 'HorizontalRule'])
+const CODE = new Set(['FencedCode', 'CodeBlock'])
 
 const HIGHLIGHT = HighlightStyle.define([
   { tag: tags.heading, color: '#ececec', fontWeight: '700' },
@@ -107,12 +117,81 @@ function lineStyle(entry) {
   const parts = []
   const indent = []
   if (entry.quote) indent.push(`${entry.quote * QUOTE_PX}px`)
-  if (entry.list) indent.push(`${entry.list * LIST_EM}em`)
+  if (entry.list) indent.push(`${entry.list * LIST_PX}px`)
   if (indent.length) parts.push(`${entry.code ? 'margin-left' : 'padding-left'}: calc(${indent.join(' + ')})`)
-  if (entry.hang && !entry.code) parts.push(`text-indent: -${LIST_EM}em`)
+  if (entry.quote && !entry.code) parts.push(`padding-right: ${entry.quote * TEXT_GAP}px`)
+  if (entry.hang && !entry.code) parts.push(`text-indent: -${LIST_PX}px`)
   if (entry.quote && !entry.code) parts.push(`background: ${quoteBars(entry.quote)}`)
+  if (entry.height !== undefined) parts.push(`height: ${entry.height}px; line-height: ${entry.height}px; overflow: hidden`)
+  if (entry.above) parts.push(`padding-top: ${entry.above}px`)
+  if (entry.below) parts.push(`padding-bottom: ${entry.below}px`)
   if (entry.grid) parts.push(`grid-template-columns: ${entry.grid}`)
   return parts.join('; ')
+}
+
+function isLoose(state, list) {
+  const blank = (from, to) => /\n[ \t>]*\n/.test(state.sliceDoc(from, to))
+  let last = null
+  for (const item of list.getChildren('ListItem')) {
+    if (last && blank(last.to, item.from + 1)) return true
+    let inner = null
+    for (let child = item.firstChild; child; child = child.nextSibling) {
+      if (child.name === 'ListMark' || child.name === 'QuoteMark') continue
+      if (inner && blank(inner.to, child.from + 1)) return true
+      inner = child
+    }
+    last = item
+  }
+  return false
+}
+
+// The space the reading view leaves above and below a block, before spaces that meet are merged.
+function margins(state, node, loose) {
+  const heading = HEADING.exec(node.name)
+  if (heading) {
+    const size = HEADING_PX[heading[1] - 1] ?? TEXT_GAP
+    return [size * 1.3, size * 0.5]
+  }
+  if (CODE.has(node.name)) return [CODE_GAP, CODE_GAP]
+  if (node.name === 'HorizontalRule') return [RULE_GAP, RULE_GAP]
+  if (LISTS.has(node.name)) {
+    for (let parent = node.parent; parent; parent = parent.parent) if (LISTS.has(parent.name)) return [0, 0]
+    return [TEXT_GAP, TEXT_GAP]
+  }
+  if (node.name === 'ListItem') return [0, 0]
+  if (node.name === 'Paragraph' && node.parent?.name === 'ListItem') {
+    const list = node.parent.parent
+    if (!loose.has(list.from)) loose.set(list.from, isLoose(state, list))
+    return loose.get(list.from) ? [TEXT_GAP, TEXT_GAP] : [0, 0]
+  }
+  return [TEXT_GAP, TEXT_GAP]
+}
+
+// Each pair of neighbouring blocks with the space the reading view leaves between them.
+function gaps(state, tree) {
+  const loose = new Map()
+  const pairs = []
+  let above = 0
+  let last = null
+  let below = 0
+  tree.iterate({
+    enter(ref) {
+      if (ref.name === 'Document') return
+      const leaf = BLOCKS.has(ref.name) || HEADING.test(ref.name)
+      if (!leaf && ref.name !== 'ListItem' && ref.name !== 'Blockquote' && !LISTS.has(ref.name)) return false
+      above = Math.max(above, margins(state, ref.node, loose)[0])
+      if (!leaf) return
+      if (last) pairs.push({ last, next: ref.node, gap: Math.max(above, below) })
+      last = ref.node
+      above = 0
+      below = margins(state, ref.node, loose)[1]
+      return false
+    },
+    leave(ref) {
+      if (ref.name === 'ListItem' || ref.name === 'Blockquote' || LISTS.has(ref.name)) below = Math.max(below, margins(state, ref.node, loose)[1])
+    },
+  })
+  return pairs
 }
 
 function settle(swaps) {
@@ -128,7 +207,7 @@ function settle(swaps) {
   return kept
 }
 
-function build(state) {
+function build(state, shown) {
   const doc = state.doc
   const tree = ensureSyntaxTree(state, doc.length, 200) ?? syntaxTree(state)
   const lines = new Map()
@@ -163,7 +242,8 @@ function build(state) {
 
   function link(node) {
     const brackets = node.getChildren('LinkMark')
-    if (brackets.length < 2) return
+    // Text in brackets with no address, such as [1], is not a link in the reading view.
+    if (brackets.length < 2 || !(node.getChild('URL') || node.getChild('LinkLabel'))) return
     swap(brackets[0].from, brackets[0].to)
     if (brackets[0].to < brackets[1].from) marks.push(LINK.range(brackets[0].to, brackets[1].from))
     swap(brackets[1].from, node.to)
@@ -190,16 +270,32 @@ function build(state) {
       entry.classes.add('cm-md-pre')
     })
     info(first.from).classes.add('cm-md-pre-top')
+    const indent = node.from - first.from
+    if (indent && !doc.sliceString(first.from, node.from).trim()) {
+      each(node.from, node.to, ({ line }) => {
+        const lead = Math.min(line.from + indent, spaces(line.from))
+        if (lead > line.from) swap(line.from, lead)
+      })
+    }
     const open = node.firstChild
     if (open?.name === 'CodeMark') swap(open.from, open.to)
     const lang = node.getChild('CodeInfo')
+    info(first.from).height = lang ? CODE_EDGE_NAMED : CODE_EDGE
     if (lang) marks.push(LANG.range(lang.from, lang.to))
     const close = node.lastChild
     if (close?.name === 'CodeMark' && close.from > first.to) {
       info(close.from).classes.add('cm-md-pre-bottom')
+      // A block with long lines is taller in the reading view, by its scrollbar.
+      const rest = (heights[codes] ?? 0) - info(first.from).height - (doc.lineAt(close.from).number - first.number - 1) * CODE_LINE
+      info(close.from).height = rest > CODE_EDGE && rest < CODE_EDGE * 3 ? rest : CODE_EDGE
       swap(close.from, close.to)
     }
   }
+
+  const measured = shown.tables()
+  let tables = 0
+  const heights = shown.codes()
+  let codes = 0
 
   function table(node) {
     const rows = []
@@ -214,7 +310,10 @@ function build(state) {
     for (const row of rows) {
       row.cells.forEach((cell, index) => (widths[index] = Math.max(widths[index] ?? 3, Math.min(cell.to - cell.from, CELL_CAP))))
     }
-    const grid = widths.map((width) => `minmax(0, calc(${Math.ceil(width * 0.85) + 2}ch + 26px))`).join(' ')
+    const real = measured[tables++]
+    const grid = widths
+      .map((width, index) => `minmax(0, ${real?.length === widths.length && real[index] ? `${real[index]}px` : `calc(${Math.ceil(width * 0.85) + 2}ch + 26px)`})`)
+      .join(' ')
     for (const row of rows) tableRow(row, grid, widths.length)
   }
 
@@ -283,15 +382,20 @@ function build(state) {
           return swap(node.from, spaces(node.to, 1), new Marker(/x/i.test(doc.sliceString(node.from, node.to)) ? '☑' : '☐', 'task'))
         case 'HorizontalRule':
           info(node.from).classes.add('cm-md-hr')
+          info(node.from).height = 1
           return swap(node.from, node.to)
         case 'FencedCode':
           fenced(node)
+          codes++
           return false
         case 'CodeBlock':
+          codes++
           each(node.from, node.to, (entry) => {
             entry.code = true
             entry.classes.add('cm-md-pre')
           })
+          info(node.from).above = CODE_EDGE
+          info(node.to).below = CODE_EDGE
           return false
         case 'Table':
           return table(node)
@@ -307,6 +411,24 @@ function build(state) {
     else if (entry?.list) {
       const lead = spaces(line.from)
       if (lead > line.from) swap(line.from, lead)
+    }
+  }
+
+  // Blank lines between two blocks take the height of the space the reading view leaves there; without one, the text
+  // beside the space gets it as padding. Where one message of the reply ends and the next starts, the space is as measured.
+  const starts = new Map(shown.breaks().map((item) => [item.at, item.gap]))
+  for (const { last, next, gap } of gaps(state, tree)) {
+    const from = doc.lineAt(last.to).number
+    const to = doc.lineAt(next.from).number
+    const height = starts.get(doc.line(to).from) ?? gap
+    if (to > from + 1) {
+      for (let number = from + 1; number < to; number++) {
+        const line = doc.line(number)
+        if (/^[\s>]*$/.test(line.text)) info(line.from).height = number === from + 1 ? height : 0
+      }
+    } else if (to > from && height) {
+      if (!CODE.has(last.name) && last.name !== 'Table') info(last.to).below = height
+      else if (!CODE.has(next.name) && next.name !== 'Table') info(next.from).above = height
     }
   }
 
@@ -331,14 +453,16 @@ function build(state) {
   }
 }
 
-const rendered = StateField.define({
-  create: (state) => build(state),
-  update: (value, tr) => (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state) ? build(tr.state) : value),
+// shown tells how the reading view shows the same reply: tables() gives each table's column widths, codes() each
+// code block's height, and breaks() the space above each message after the first, by where it starts.
+export const renderedMarkdown = (shown) => [preview(shown), syntaxHighlighting(HIGHLIGHT), EditorView.editorAttributes.of({ class: 'cm-rendered' })]
+
+const preview = (shown) => StateField.define({
+  create: (state) => build(state, shown),
+  update: (value, tr) => (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state) ? build(tr.state, shown) : value),
   provide: (field) => [
     EditorView.decorations.from(field, (value) => value.decorations),
     EditorView.outerDecorations.from(field, (value) => value.outer),
     EditorView.atomicRanges.of((view) => view.state.field(field).atomic),
   ],
 })
-
-export const renderedMarkdown = [rendered, syntaxHighlighting(HIGHLIGHT), EditorView.editorAttributes.of({ class: 'cm-rendered' })]

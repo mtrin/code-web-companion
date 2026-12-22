@@ -19,6 +19,7 @@ import {
   syntaxTree,
   tooltips,
 } from '/vendor/codemirror.js'
+import { heightIn, onlyIndex, textInView } from './align.js'
 import { MAC, hint } from './keys.js'
 import { renderedMarkdown } from './preview.js'
 import { HIGHLIGHT, createNoteEditor } from './prompt.js'
@@ -27,6 +28,7 @@ const COLORS = 5
 const DRAG_PX = 4
 const HOLD_MS = 400
 const ARM_MS = 4000
+const SETTLE_MS = 600
 const STORE = 'code-web-companion:notes:'
 const LOOK_STORE = 'code-web-companion:look'
 const CODE = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock'])
@@ -459,10 +461,13 @@ export function createAnnotator(host) {
   let pointer = null
   let previewFrame = 0
   let pressedLink = null
+  let held = null
+  let settling = false
   let rendered = localStorage.getItem(LOOK_STORE) !== 'source'
 
   const look = new Compartment()
-  const lookFor = () => (rendered ? renderedMarkdown : syntaxHighlighting(HIGHLIGHT))
+  const formatted = renderedMarkdown({ tables: () => host.tables(), codes: () => host.codes(), breaks: () => host.breaks(reply?.starts ?? []) })
+  const lookFor = () => (rendered ? formatted : syntaxHighlighting(HIGHLIGHT))
   const setNotes = StateEffect.define()
   const setTarget = StateEffect.define()
   const setPreview = StateEffect.define()
@@ -583,6 +588,7 @@ export function createAnnotator(host) {
   }
 
   function onUpdate(update) {
+    if (update.heightChanged) settle()
     if (update.startState.field(notesField) !== update.state.field(notesField)) {
       message = null
       persist()
@@ -640,6 +646,8 @@ export function createAnnotator(host) {
     const state = EditorState.create({ doc: data.text, extensions: [extensions, look.of(lookFor()), notesField.init(() => saved)] })
     if (view) view.setState(state)
     else view = new EditorView({ state, parent: parts.editor })
+    // Style the whole reply now: bold text that arrives later would wrap the lines anew.
+    if (treeOf(view.state) !== syntaxTree(view.state)) view.dispatch({})
     render()
   }
 
@@ -863,9 +871,65 @@ export function createAnnotator(host) {
     return { ...area, top: Math.max(area.top, parts.bar.getBoundingClientRect().bottom) }
   }
 
-  function lineTop(pos) {
-    const { node } = view.domAtPos(pos)
-    return (node.nodeType === 1 ? node : node.parentElement)?.closest('.cm-line')?.getBoundingClientRect().top ?? null
+  // Scrolls until the text at pos stands at height y on the screen. Lines not drawn yet have estimated heights, so this
+  // takes a few rounds, all before the browser paints.
+  function align(pos, y) {
+    const scroller = host.scroller()
+    for (let round = 0; round < 6; round++) {
+      view.requestMeasure()
+      const drawn = view.coordsAtPos(pos, 1)
+      const off = (drawn?.top ?? view.documentTop + view.lineBlockAt(pos).top) - y
+      if (drawn && Math.abs(off) < 1) return
+      scroller.scrollTop += off
+    }
+  }
+
+  // Aligns, and does it again when the editor corrects those estimates just after, unless you scroll first.
+  function keep(pos, y) {
+    align(pos, y)
+    held = { pos, y, top: host.scroller().scrollTop, until: performance.now() + SETTLE_MS }
+  }
+
+  function settle() {
+    if (!held || settling) return
+    if (performance.now() > held.until || Math.abs(host.scroller().scrollTop - held.top) > 1) return (held = null)
+    settling = true
+    align(held.pos, held.y)
+    settling = false
+    held.top = host.scroller().scrollTop
+  }
+
+  // Keeps the line you were reading where it was: spots are the texts that were in view, nearest the middle first.
+  function hold(spots) {
+    for (const spot of spots) {
+      const pos = spotPos(spot)
+      if (pos === null) continue
+      keep(pos, spot.y)
+      return true
+    }
+    return false
+  }
+
+  // The reply's own text in view, nearest the middle first, with where it is in the source.
+  function textShown() {
+    return textInView(view.contentDOM, visibleArea())
+      .filter(({ node }) => !node.parentElement.closest('.cm-badge, .cm-md-bullet, .cm-md-task, .note-pop'))
+      .map((spot) => ({ ...spot, pos: view.posAtDOM(spot.node, spot.offset) }))
+  }
+
+  // How far to scroll the reading view, once it is back, for the line in the middle of this one to stay where it is.
+  function release() {
+    if (!view || !reply) return () => 0
+    const ids = reply.key.split(' ')
+    const spots = textShown().map((spot) => ({ ...spot, id: ids[Math.max(0, (reply.starts ?? [0]).findLastIndex((start) => start <= spot.pos))] }))
+    return (bodyOf) => {
+      for (const spot of spots) {
+        const body = bodyOf(spot.id)
+        const y = body ? heightIn(body, spot) : null
+        if (y !== null) return y - spot.y
+      }
+      return null
+    }
   }
 
   function setLook(next) {
@@ -873,12 +937,9 @@ export function createAnnotator(host) {
       rendered = next
       localStorage.setItem(LOOK_STORE, rendered ? 'rendered' : 'source')
       if (view) {
-        const area = visibleArea()
-        const pos = view.lineBlockAtHeight(Math.max(0, (area.top + area.bottom) / 2 - view.documentTop)).from
-        const before = lineTop(pos)
+        const [spot] = textShown()
         view.dispatch({ effects: look.reconfigure(lookFor()) })
-        const after = lineTop(pos)
-        if (before !== null && after !== null) host.scroller().scrollTop += after - before
+        if (spot) keep(spot.pos, spot.y)
       }
     }
     paintLook()
@@ -944,22 +1005,15 @@ export function createAnnotator(host) {
     view.requestMeasure()
   }
 
-  // A click on a reply in the reading view carries on here: the text under the pointer is found in this reply, kept
-  // under the pointer, and selected as a click here would select it. Text found more than once is left unselected.
+  // A click on a reply in the reading view carries on here: the text under the pointer is found in this reply and
+  // selected as a click here would select it. Text found more than once is left unselected.
   function pointAt(spot) {
     const pos = spotPos(spot)
     if (pos === null) return
     const unit = pickUnit(view.state, pos)
     if (!unit) return
     view.dispatch({ selection: EditorSelection.single(unit.from, unit.to), userEvent: 'select.pointer' })
-    view.requestMeasure({
-      read: () => view.coordsAtPos(pos, 1),
-      write: (coords) => {
-        if (coords) host.scroller().scrollTop += coords.top - spot.y
-        else setTimeout(() => view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) }))
-        setTimeout(aim)
-      },
-    })
+    setTimeout(aim)
   }
 
   function spotPos(spot) {
@@ -969,10 +1023,11 @@ export function createAnnotator(host) {
     if (index < 0) return null
     const from = reply.starts?.[index] ?? 0
     const to = reply.starts?.[index + 1] ?? doc.length
-    const part = doc.slice(from, to)
-    const at = part.indexOf(spot.text)
-    if (at < 0 || part.indexOf(spot.text, at + 1) >= 0) return null
-    return from + at + Math.min(spot.offset, spot.text.length)
+    const text = spot.text.trim()
+    const at = onlyIndex(doc.slice(from, to), text)
+    if (at < 0) return null
+    const lead = spot.text.length - spot.text.trimStart().length
+    return from + at + Math.min(Math.max(0, spot.offset - lead), text.length)
   }
 
   function refresh() {
@@ -1030,6 +1085,18 @@ export function createAnnotator(host) {
     true,
   )
 
+  // The lines of a code block scroll sideways together.
+  parts.editor.addEventListener(
+    'scroll',
+    ({ target }) => {
+      if (!target.classList?.contains('cm-md-pre')) return
+      for (const side of ['previousElementSibling', 'nextElementSibling']) {
+        for (let line = target[side]; line?.classList.contains('cm-md-pre'); line = line[side]) line.scrollLeft = target.scrollLeft
+      }
+    },
+    true,
+  )
+
   panel.addEventListener('mouseup', (event) => {
     if (pressedLink) return
     if (event.button !== 0 || !event.target.closest('.an-editor') || event.target.closest('.note-pop, .cm-badge')) return
@@ -1062,6 +1129,8 @@ export function createAnnotator(host) {
     panel,
     open,
     pointAt,
+    hold,
+    release,
     sync,
     notesText,
     blocked,
