@@ -617,6 +617,17 @@ function updateHeader(meta) {
   els.openBadge.className = `badge open ${meta.open ?? ''}`
   els.openBadge.textContent = meta.open ? `open in terminal, ${meta.open}` : ''
   paintDock()
+  paintBusy()
+}
+
+// Claude's latest progress note shows while it works, until something follows it. Notes never stay under a reply.
+function paintBusy() {
+  const state = current?.chat?.joined ? current.chat.state : current?.meta?.open
+  const busy = Boolean(state) && ['working', 'busy', 'waiting'].includes(state)
+  if (els.entries.classList.contains('busy') === busy) return
+  const stick = nearBottom()
+  els.entries.classList.toggle('busy', busy)
+  if (stick) els.reading.scrollTop = els.reading.scrollHeight
 }
 
 function paintDock() {
@@ -667,7 +678,7 @@ async function loadOlder() {
 function prepend(entries) {
   const fresh = entries.filter((entry) => entry.seq < current.firstSeq)
   if (!fresh.length) return
-  const anchor = els.entries.querySelector(':scope > article')
+  const anchor = els.entries.querySelector(':scope > article:not(.thinking)')
   const before = anchor?.getBoundingClientRect().top
   const articles = fresh.map(entryElement)
   current.firstSeq = fresh[0].seq
@@ -868,6 +879,7 @@ function entryElement(entry) {
   copy.innerHTML = COPY_ICON
   if (entry.kind === 'prompt' && entry.label.startsWith('You')) article.classList.add('own')
   if (entry.kind === 'prompt' && /^(?:Task|Session)/.test(entry.label)) article.classList.add('task')
+  if (entry.label === 'Claude, thinking') article.classList.add('thinking')
   header.append(span('who', entry.label), span('when', stamp(entry.ts)))
   const body = document.createElement('div')
   body.className = 'body'
@@ -981,6 +993,7 @@ function showChat(status) {
   els.draft.textContent = status.draft
   renderAsks(status.asks)
   paintTerminal(status)
+  paintBusy()
   if (stick) els.reading.scrollTop = els.reading.scrollHeight
   if (chatting && current?.focusOnJoin) {
     current.focusOnJoin = false
