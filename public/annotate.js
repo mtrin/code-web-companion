@@ -19,7 +19,7 @@ import {
   syntaxTree,
   tooltips,
 } from '/vendor/codemirror.js'
-import { hint } from './keys.js'
+import { MAC, hint } from './keys.js'
 import { renderedMarkdown } from './preview.js'
 import { HIGHLIGHT, createNoteEditor } from './prompt.js'
 
@@ -458,6 +458,7 @@ export function createAnnotator(host) {
   let armTimer = 0
   let pointer = null
   let previewFrame = 0
+  let pressedLink = null
   let rendered = localStorage.getItem(LOOK_STORE) !== 'source'
 
   const look = new Compartment()
@@ -991,12 +992,57 @@ export function createAnnotator(host) {
     render()
   }
 
+  // Ctrl+click (Cmd on a Mac) on a link opens it, and leaves the selection and any open note as they are.
+  function linkAt(event) {
+    if (!view || event.button !== 0 || !opens(event) || !event.target.closest('.cm-content')) return null
+    const shown = event.target.closest('.cm-md-link')
+    if (rendered && !shown) return null
+    const pos = shown ? view.posAtDOM(shown) : view.posAtCoords({ x: event.clientX, y: event.clientY })
+    if (pos === null) return null
+    for (let node = treeOf(view.state).resolveInner(pos, 1); node; node = node.parent) {
+      if (node.name !== 'Link' && node.name !== 'Autolink' && node.name !== 'URL') continue
+      if (node.name === 'URL' && ['Link', 'Autolink'].includes(node.parent?.name)) continue
+      const url = node.name === 'URL' ? node : node.getChild('URL')
+      if (!url) return null
+      const marks = node.name === 'Link' ? node.getChildren('LinkMark') : []
+      const label = marks.length > 1 ? { from: marks[0].to, to: marks[1].from } : url
+      return { url: view.state.sliceDoc(url.from, url.to).replace(/^<|>$/g, ''), label: view.state.sliceDoc(label.from, label.to) }
+    }
+    return null
+  }
+
+  const opens = (event) => (MAC ? event.metaKey : event.ctrlKey)
+  const showLinks = (event) => panel.classList.toggle('linking', opens(event))
+  document.addEventListener('keydown', showLinks)
+  document.addEventListener('keyup', showLinks)
+  panel.addEventListener('mousemove', showLinks)
+  window.addEventListener('blur', () => panel.classList.remove('linking'))
+
+  panel.addEventListener(
+    'mousedown',
+    (event) => {
+      pressedLink = linkAt(event)
+      if (!pressedLink) return
+      event.preventDefault()
+      event.stopPropagation()
+    },
+    true,
+  )
+
   panel.addEventListener('mouseup', (event) => {
+    if (pressedLink) return
     if (event.button !== 0 || !event.target.closest('.an-editor') || event.target.closest('.note-pop, .cm-badge')) return
     setTimeout(aim)
   })
 
   panel.addEventListener('click', (event) => {
+    if (pressedLink) {
+      const { url, label } = pressedLink
+      pressedLink = null
+      const link = linkAt(event)
+      if (link?.url === url && link.label === label) host.openLink(link)
+      return
+    }
     const note = event.target.closest('.cm-badge, .an-notes li')
     if (note) return edit(note.dataset.note)
     const choice = event.target.closest('button[data-look]')

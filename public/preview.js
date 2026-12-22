@@ -9,6 +9,7 @@ import {
   syntaxTree,
   tags,
 } from '/vendor/codemirror.js'
+import { hint } from './keys.js'
 import { CODE_STYLES } from './prompt.js'
 
 const LIST_EM = 1.7
@@ -78,7 +79,7 @@ class EmptyCells extends WidgetType {
 
 const CELL = Decoration.mark({ class: 'cm-md-cell', inclusive: true })
 const INLINE_CODE = Decoration.mark({ class: 'cm-md-code' })
-const LINK = Decoration.mark({ class: 'cm-md-link' })
+const LINK = Decoration.mark({ class: 'cm-md-link', attributes: { title: hint('Mod+click opens the link') } })
 const LANG = Decoration.mark({ class: 'cm-md-lang' })
 const HIDE = Decoration.replace({})
 const HIDE_LINE = Decoration.replace({ block: true })
