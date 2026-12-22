@@ -1,3 +1,4 @@
+import { heightOf, textInView } from './align.js'
 import { COLLAPSE_ICON, createAnnotator } from './annotate.js'
 import { hint } from './keys.js'
 import { createLayout } from './layout.js'
@@ -149,6 +150,9 @@ const annotator = createAnnotator({
   viewport,
   scroller: () => els.reading,
   openLink,
+  tables: tableWidths,
+  codes: codeHeights,
+  breaks: messageBreaks,
 })
 const prompt = createPrompt(els.message, { send: sendMessage, changed: saveDraft })
 const terminal = createTerminal(els.terminal, { post: api, report })
@@ -1237,7 +1241,43 @@ function spotAt(event, article) {
   const node = caret?.offsetNode ?? range?.startContainer
   const offset = caret?.offset ?? range?.startOffset ?? 0
   if (!node || node.nodeType !== Node.TEXT_NODE || !article.contains(node)) return undefined
-  return { part: article.dataset.id, text: node.textContent, offset, y: event.clientY }
+  return { part: article.dataset.id, text: node.textContent, offset, y: heightOf(node, Math.min(offset, node.length - 1)) ?? event.clientY }
+}
+
+// The texts of these articles that are in view, for the notes view to put one of them back where it was.
+function spotsOf(articles) {
+  const area = viewport()
+  return articles
+    .flatMap((article) => textInView(article.querySelector(':scope > .body'), area).map((spot) => ({ ...spot, part: article.dataset.id })))
+    .sort((a, b) => a.away - b.away)
+}
+
+// How the reading view lays out the reply in the notes view, for the notes view to do the same: the column widths of
+// its tables, the heights of its code blocks, and the space between one message and the next.
+function tableWidths() {
+  return shownArticles().flatMap((article) =>
+    [...article.querySelectorAll(':scope > .body table')].map((table) => [...table.rows[0].cells].map((cell) => cell.getBoundingClientRect().width)),
+  )
+}
+
+function codeHeights() {
+  return shownArticles().flatMap((article) => [...article.querySelectorAll(':scope > .body figure.code')].map((figure) => figure.getBoundingClientRect().height))
+}
+
+const spaces = new Map()
+const MESSAGE_GAP = 70
+
+function messageBreaks(starts) {
+  const shown = shownArticles()
+  return shown.slice(1).map((article, index) => {
+    const above = shown[index]
+    if (!above.classList.contains('morphed') && !article.classList.contains('morphed')) {
+      const top = article.querySelector(':scope > .body').firstElementChild?.getBoundingClientRect().top
+      const bottom = above.querySelector(':scope > .body').lastElementChild?.getBoundingClientRect().bottom
+      if (top > bottom) spaces.set(article.dataset.id, top - bottom)
+    }
+    return { at: starts[index + 1], gap: spaces.get(article.dataset.id) ?? MESSAGE_GAP }
+  })
 }
 
 function viewport() {
@@ -1309,13 +1349,16 @@ async function expand(target, spot) {
   expanding = false
   if (current !== session) return
   const opening = !expanded
+  const spots = spotsOf(replyArticles(target ?? replies(session.id).at(-1)?.id))
+  if (spot) spots.unshift(spot)
   expanded = true
   annotator.open(target)
   const stick = opening && annotator.onLast() && nearBottom()
   const anchor = shownArticles()[0]
   const before = anchor?.getBoundingClientRect().top
   place()
-  if (stick) stickToBottom()
+  if (annotator.hold(spots)) pinned = atBottom()
+  else if (stick) stickToBottom()
   else if (anchor) els.reading.scrollTop += annotator.panel.getBoundingClientRect().top - before
   if (spot) annotator.pointAt(spot)
   if (!opening) return
@@ -1331,8 +1374,11 @@ function collapse() {
   const stick = nearBottom()
   const anchor = annotator.panel.isConnected ? annotator.panel.getBoundingClientRect().top : null
   const first = els.entries.querySelector(':scope > article.morphed')
+  const release = annotator.release()
   unplace()
-  if (stick) stickToBottom()
+  const off = release((id) => els.entries.querySelector(`:scope > article[data-id="${CSS.escape(id)}"] > .body`))
+  if (off !== null) els.reading.scrollTop += off
+  else if (stick) stickToBottom()
   else if (first && anchor !== null) els.reading.scrollTop += first.getBoundingClientRect().top - anchor
   paintExpand()
   paintChip()

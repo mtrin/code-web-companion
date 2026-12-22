@@ -7,7 +7,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  margin: 10px 0;
+  margin: 4px 0 10px;
   color: var(--an-text);
   font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
 }
@@ -159,15 +159,26 @@
   line-height: 1.65;
 }
 
+.annotator .an-editor .cm-rendered > .cm-scroller > .cm-content {
+  min-width: 0;
+  padding: 0 0 39px;
+  white-space: pre-wrap;
+}
+
+/* The editor's zero-width markers around hidden syntax would let a line break before a full stop. */
+.annotator .an-editor .cm-rendered .cm-widgetBuffer {
+  position: absolute;
+}
+
 .annotator .an-editor .cm-rendered .cm-line.cm-md-blank {
   line-height: 1;
 }
 
 .annotator .an-editor .cm-rendered .cm-line.cm-md-h1,
 .annotator .an-editor .cm-rendered .cm-line.cm-md-h2,
-.annotator .an-editor .cm-rendered .cm-line.cm-md-h3 {
-  padding-top: 0.35em;
-  line-height: 1.35;
+.annotator .an-editor .cm-rendered .cm-line.cm-md-h3,
+.annotator .an-editor .cm-rendered .cm-line.cm-md-h4 {
+  line-height: 1.3;
 }
 
 .annotator .an-editor .cm-rendered .cm-line.cm-md-h1 {
@@ -191,21 +202,21 @@
 }
 
 .annotator .an-editor .cm-rendered .cm-line.cm-md-pre {
-  padding: 0 16px;
+  padding: 0 61px 0 23px;
   background: rgb(0 0 0 / 32%);
   color: #d4d4d4;
-  font: 13.5px/1.55 var(--an-mono);
+  font: 13.5px/1.6 var(--an-mono);
+  white-space: pre;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .annotator .an-editor .cm-rendered .cm-line.cm-md-pre-top {
-  padding-top: 4px;
   border-radius: 6px 6px 0 0;
-  line-height: 1.4;
 }
 
 .annotator .an-editor .cm-rendered .cm-line.cm-md-pre-bottom {
   border-radius: 0 0 6px 6px;
-  font-size: 9px;
 }
 
 .annotator .an-editor .cm-rendered .cm-md-lang {
@@ -214,12 +225,11 @@
 }
 
 .annotator .an-editor .cm-rendered .cm-md-code {
-  padding: 1px 5px;
+  padding: 1px 6px;
   background: #2b2b2b;
   color: #e5c07b;
   border-radius: 4px;
-  font-family: var(--an-mono);
-  font-size: 0.9em;
+  font: 13.5px/1.5 var(--an-mono);
 }
 
 .annotator .an-editor .cm-rendered .cm-md-link {
@@ -233,8 +243,10 @@
 
 .annotator .an-editor .cm-rendered .cm-md-bullet {
   display: inline-block;
-  width: 1.7em;
+  width: 40px;
+  padding-right: 0.45em;
   color: var(--an-muted);
+  text-align: right;
   text-indent: 0;
 }
 
@@ -252,7 +264,6 @@
   display: grid;
   border-left: 1px solid #3a3a3a;
   font-size: 14px;
-  line-height: 1.5;
 }
 
 .annotator .an-editor .cm-rendered .cm-line.cm-md-th > :not(.cm-md-cell, .cm-md-cells),
