@@ -835,6 +835,15 @@ button.copy-entry.done::after {
   color: var(--muted);
 }
 
+/* Claude's progress notes: only the latest, and only while it works. */
+.entry.thinking {
+  display: none;
+}
+
+#entries.busy > .entry.thinking:last-child {
+  display: block;
+}
+
 .entry.event {
   margin: 22px 0;
 }
