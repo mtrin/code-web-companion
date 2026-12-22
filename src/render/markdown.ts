@@ -72,7 +72,7 @@ export function createRenderer(options: RendererOptions): (entry: Entry, seq: nu
     html:
       (entry.format === 'plain' ? plain(entry.text) : md.render(entry.text)) +
       (entry.note ? `<p class="note">${escape(entry.note)}</p>\n` : '') +
-      (entry.detail ? `<details class="detail"><summary>Result</summary>\n${md.render(entry.detail)}</details>\n` : ''),
+      (entry.detail ? `<details class="detail"><summary>${escape(entry.detailLabel ?? 'Result')}</summary>\n${md.render(entry.detail)}</details>\n` : ''),
     markdown: entry.detail ? `${entry.text}\n\n${entry.detail}` : entry.text,
   })
 }

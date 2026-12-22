@@ -10,6 +10,7 @@ export interface Entry {
   text: string
   note?: string
   detail?: string
+  detailLabel?: string
 }
 
 export interface RenderedEntry {

@@ -866,7 +866,7 @@ function entryElement(entry) {
   copy.title = 'Copy as Markdown'
   copy.innerHTML = COPY_ICON
   if (entry.kind === 'prompt' && entry.label.startsWith('You')) article.classList.add('own')
-  if (entry.kind === 'prompt' && entry.label.startsWith('Task')) article.classList.add('task')
+  if (entry.kind === 'prompt' && /^(?:Task|Session)/.test(entry.label)) article.classList.add('task')
   header.append(span('who', entry.label), span('when', stamp(entry.ts)))
   const body = document.createElement('div')
   body.className = 'body'

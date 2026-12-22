@@ -25,6 +25,7 @@ The page also shows what a terminal session adds around the prompts:
 - Claude's multiple-choice questions ("Claude, question") with your answers and notes ("You, answer")
 - plans from plan mode ("Claude, plan") with the approval or feedback ("You, plan")
 - the short progress notes Claude writes between tool calls ("Claude, thinking"), in muted text; Claude Code records these as thinking, and most other thinking is recorded without text, so it does not appear
+- reports from subagents ("Task") and messages from your other Claude sessions ("Session"), one muted line each with the full text behind a click
 - a dashed divider where the conversation was compacted, with the token counts before and after
 
 Tool calls and subagent work are not shown. Every code block has a copy button, and hovering an entry shows a button that copies the whole entry as Markdown. Links to local files open in VS Code, through the WSL remote when the server runs in WSL.

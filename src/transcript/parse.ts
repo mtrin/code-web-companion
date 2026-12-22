@@ -29,6 +29,14 @@ interface Usage {
   cache_read_input_tokens?: number
 }
 
+interface Origin {
+  kind?: string
+  name?: string
+  body?: string
+  handback?: boolean
+  handbackReportText?: string
+}
+
 export interface RawRecord {
   type?: string
   subtype?: string
@@ -39,12 +47,12 @@ export interface RawRecord {
   isMeta?: boolean
   isSidechain?: boolean
   isCompactSummary?: boolean
-  origin?: { kind?: string }
+  origin?: Origin
   promptSource?: string
   message?: { content?: string | Block[]; usage?: Usage }
   content?: string
   compactMetadata?: { trigger?: string; preTokens?: number; postTokens?: number }
-  attachment?: { type?: string; prompt?: string | Block[]; commandMode?: string }
+  attachment?: { type?: string; prompt?: string | Block[]; commandMode?: string; origin?: Origin }
   toolUseResult?: unknown
   customTitle?: string
   agentName?: string
@@ -69,6 +77,8 @@ const TASK_BLOCK = /<task-notification>([\s\S]*?)<\/task-notification>/g
 
 const TASK_FIELD = /<(summary|status|result|subagent_tokens|total_tokens|tool_uses|duration_ms)>([\s\S]*?)<\/\1>/g
 
+const REPORT_FRAME = /^\[Subagent hand-back\][\s\S]*?The report follows:\n/
+
 const HANDED_BACK = /^This agent's report was delivered to you as a message/
 
 export function parseLine(line: string): RawRecord | null {
@@ -83,7 +93,9 @@ export function parseLine(line: string): RawRecord | null {
 export function createEntryReader(): (record: RawRecord) => Entry[] {
   const asks = new Map<string, Block>()
   return (record) => {
-    if (record.isSidechain || record.isMeta || record.isCompactSummary) return []
+    if (record.isSidechain) return []
+    if (record.type === 'user' && record.origin?.kind === 'peer') return peerEntries(record, record.origin)
+    if (record.isMeta || record.isCompactSummary) return []
     if (record.type === 'assistant') return replyEntries(record, asks)
     if (record.type === 'user') return [...answerEntries(record, asks), ...promptEntries(record)]
     if (record.type === 'attachment') return queuedEntries(record)
@@ -251,10 +263,12 @@ function objectOf(value: unknown): Record<string, unknown> | undefined {
 function queuedEntries(record: RawRecord): Entry[] {
   const item = record.attachment
   if (item?.type !== 'queued_command' || item.commandMode !== 'prompt') return []
+  const kind = item.origin?.kind
+  if (item.origin && kind === 'peer') return peerEntries(record, item.origin)
   const prompt = item.prompt
   const text = typeof prompt === 'string' ? prompt : Array.isArray(prompt) ? blockText({ content: prompt }) : ''
   if (!text.trim()) return []
-  return [{ id: record.uuid ?? '', kind: 'prompt', ts: record.timestamp ?? '', label: 'You, mid-turn', format: 'markdown', text: promptBody(text) }]
+  return [{ id: record.uuid ?? '', kind: 'prompt', ts: record.timestamp ?? '', label: !kind || kind === 'human' ? 'You, mid-turn' : kind, format: 'markdown', text: promptBody(text) }]
 }
 
 function systemEntries(record: RawRecord): Entry[] {
@@ -302,6 +316,15 @@ function taskEntries(record: RawRecord, text: string): Entry[] {
   const detail = [...tasks.map((task) => task.result), rest].filter(Boolean).join('\n\n')
   const entry: Entry = { id: record.uuid ?? '', kind: 'prompt', ts: record.timestamp ?? '', label: status ? `Task, ${status}` : 'Task', format: 'plain', text: tasks.map((task) => task.line).join('\n') }
   return [detail ? { ...entry, detail } : entry]
+}
+
+// A subagent's report or another session's message: one line naming the sender, with the text behind a click.
+function peerEntries(record: RawRecord, origin: Origin): Entry[] {
+  const { name, body = '', handback } = origin
+  const detail = (origin.handbackReportText ?? (REPORT_FRAME.test(body) ? body.replace(REPORT_FRAME, '').replace(/^ {2}/gm, '') : body)).trim()
+  const text = handback ? `Agent ${name ?? ''} reported back` : `Session ${name ?? ''} sent a message`
+  const entry: Entry = { id: record.uuid ?? '', kind: 'prompt', ts: record.timestamp ?? '', label: handback ? 'Task' : 'Session', format: 'plain', text: text.replace('  ', ' ') }
+  return [detail ? { ...entry, detail, detailLabel: handback ? 'Result' : 'Message' } : entry]
 }
 
 function taskOf(body: string): { line: string; status: string; result: string } {
