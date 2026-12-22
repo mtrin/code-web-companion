@@ -148,6 +148,7 @@ const annotator = createAnnotator({
   changed: paintChip,
   viewport,
   scroller: () => els.reading,
+  openLink,
 })
 const prompt = createPrompt(els.message, { send: sendMessage, changed: saveDraft })
 const terminal = createTerminal(els.terminal, { post: api, report })
@@ -1256,6 +1257,27 @@ function atBottom() {
 function stickToBottom() {
   els.reading.scrollTop = els.reading.scrollHeight
   pinned = true
+}
+
+// Opens a link of the notes view through the same link in the reply it stands in for, so it goes where a click in the
+// reading view would. A web link the reply no longer has opens by its address.
+function openLink({ url, label }) {
+  const path = (value) => {
+    const bare = value.replace(/^file:\/\/(localhost)?/i, '')
+    const target = bare.startsWith('/') ? bare.split('#')[0] : bare
+    try {
+      return decodeURI(target)
+    } catch {
+      return target
+    }
+  }
+  const plain = (text) => text.replace(/[\\`*_~]/g, '').trim()
+  const links = shownArticles().flatMap((article) => [...article.querySelectorAll('.body a[href]')])
+  const same = links.filter((link) => path(link.classList.contains('local') ? link.title : link.getAttribute('href')) === path(url))
+  const named = (link) => plain(link.textContent) === plain(label)
+  const link = same.find(named) ?? same[0] ?? links.find(named)
+  if (link) link.click()
+  else if (/^https?:/i.test(url)) window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 function unplace() {

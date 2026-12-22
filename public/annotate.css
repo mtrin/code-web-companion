@@ -226,6 +226,11 @@
   color: #6ab0f3;
 }
 
+.annotator.linking .an-editor .cm-rendered .cm-md-link {
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .annotator .an-editor .cm-rendered .cm-md-bullet {
   display: inline-block;
   width: 1.7em;
