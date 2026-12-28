@@ -1077,6 +1077,26 @@ figure.code .hljs {
   font: 13.5px/1.6 var(--mono);
 }
 
+figure.code.mermaid .diagram {
+  --mermaid-background: var(--code-bg);
+  padding: 28px 22px 18px;
+  overflow-x: auto;
+}
+
+figure.code.mermaid svg {
+  display: block;
+  margin: 0 auto;
+}
+
+/* A diagram that could not be drawn: its source, and the reason in the caption. */
+figure.code.failed figcaption {
+  right: 52px;
+  overflow: hidden;
+  color: #f0b4b4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 button.copy {
   position: absolute;
   top: 8px;

@@ -1,6 +1,6 @@
 {
   "name": "code-web-companion",
-  "version": "0.5.9",
+  "version": "0.6.0",
   "private": true,
   "description": "A local web companion for Claude Code in tmux: rendered replies, notes on any sentence, messages sent to your terminal.",
   "keywords": [
@@ -32,7 +32,8 @@
     "@hono/node-server": "^2.1.8",
     "highlight.js": "^11.12.0",
     "hono": "^4.13.18",
-    "markdown-it": "^15.0.3"
+    "markdown-it": "^15.0.3",
+    "mermaid": "^13.0.0"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.1",

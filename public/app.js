@@ -1261,7 +1261,9 @@ function tableWidths() {
 }
 
 function codeHeights() {
-  return shownArticles().flatMap((article) => [...article.querySelectorAll(':scope > .body figure.code')].map((figure) => figure.getBoundingClientRect().height))
+  return shownArticles().flatMap((article) =>
+    [...article.querySelectorAll(':scope > .body figure.code')].map((figure) => ({ height: figure.getBoundingClientRect().height, diagram: figure.classList.contains('mermaid') })),
+  )
 }
 
 const spaces = new Map()

@@ -6,7 +6,7 @@ export function textInView(root, area) {
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const range = document.createRange()
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-    if (node.data.trim().length < 3) continue
+    if (node.data.trim().length < 3 || !isLine(node)) continue
     range.selectNodeContents(node)
     const box = range.getBoundingClientRect()
     if (!box.height || box.bottom < area.top || box.top > area.bottom) continue
@@ -22,6 +22,12 @@ export function textInView(root, area) {
     if (best) found.push(best)
   }
   return found.sort((a, b) => a.away - b.away)
+}
+
+// Text to align by: not a label drawn in a diagram, which the other view shows inside the diagram's source, and not the
+// hidden source a diagram keeps for its copy button.
+function isLine(node) {
+  return !node.parentElement?.closest('svg, [hidden]')
 }
 
 export function heightOf(node, offset) {
@@ -43,6 +49,7 @@ export function heightIn(root, { text, offset }) {
   let whole = ''
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    if (!isLine(node)) continue
     nodes.push([whole.length, node])
     whole += node.data
   }

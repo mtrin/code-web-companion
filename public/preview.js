@@ -285,9 +285,11 @@ function build(state, shown) {
     const close = node.lastChild
     if (close?.name === 'CodeMark' && close.from > first.to) {
       info(close.from).classes.add('cm-md-pre-bottom')
-      // A block with long lines is taller in the reading view, by its scrollbar.
-      const rest = (heights[codes] ?? 0) - info(first.from).height - (doc.lineAt(close.from).number - first.number - 1) * CODE_LINE
-      info(close.from).height = rest > CODE_EDGE && rest < CODE_EDGE * 3 ? rest : CODE_EDGE
+      // A block with long lines is taller in the reading view, by its scrollbar. A diagram can be much taller than its
+      // source, and the source here keeps its height.
+      const code = heights[codes]
+      const rest = (code?.height ?? 0) - info(first.from).height - (doc.lineAt(close.from).number - first.number - 1) * CODE_LINE
+      info(close.from).height = rest > CODE_EDGE && (code?.diagram || rest < CODE_EDGE * 3) ? rest : CODE_EDGE
       swap(close.from, close.to)
     }
   }
@@ -454,7 +456,8 @@ function build(state, shown) {
 }
 
 // shown tells how the reading view shows the same reply: tables() gives each table's column widths, codes() each
-// code block's height, and breaks() the space above each message after the first, by where it starts.
+// code block's height and whether it is drawn as a diagram, and breaks() the space above each message after the first,
+// by where it starts.
 export const renderedMarkdown = (shown) => [preview(shown), syntaxHighlighting(HIGHLIGHT), EditorView.editorAttributes.of({ class: 'cm-rendered' })]
 
 const preview = (shown) => StateField.define({

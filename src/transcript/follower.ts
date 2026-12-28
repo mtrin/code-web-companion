@@ -9,7 +9,7 @@ export type FollowerEvent =
   | { type: 'remove'; ids: string[] }
   | ({ type: 'context' } & Context)
 type Listener = (event: FollowerEvent) => void
-type Render = (entry: Entry, seq: number) => RenderedEntry
+type Render = (entry: Entry, seq: number) => Promise<RenderedEntry>
 interface Item {
   record: string
   entry: RenderedEntry
@@ -102,11 +102,12 @@ export class Follower {
       this.read = createEntryReader()
     }
     if (size === this.offset && !truncated) return []
+    const read: { record: string; entry: Entry; seq: number }[] = []
     this.offset = await readLines(this.path, this.offset, (line) => {
       const record = parseLine(line)
       if (!record) return
       this.branches.add(record)
-      for (const entry of this.read(record)) this.items.push({ record: record.uuid ?? '', entry: this.render(entry, this.seq++) })
+      for (const entry of this.read(record)) read.push({ record: record.uuid ?? '', entry, seq: this.seq++ })
       const compacted = compactedTokens(record)
       if (compacted) {
         this.compacted = compacted
@@ -119,6 +120,9 @@ export class Follower {
         this.usage.push({ record: record.uuid ?? '', tokens, estimated: false })
       }
     })
+    // Entries render after the read, because drawing a diagram is asynchronous. They render together and keep their order.
+    const rendered = await Promise.all(read.map(async ({ record, entry, seq }) => ({ record, entry: await this.render(entry, seq) })))
+    for (const item of rendered) this.items.push(item)
     const before = this.shown
     const live = this.branches.live()
     this.shown = this.items.filter((item) => live(item.record)).map((item) => item.entry)
