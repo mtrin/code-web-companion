@@ -25,6 +25,7 @@ A second test checked the editor route the same way, with Claude Code 2.1.332. S
 - Weekly usage beside the context bar. Transcripts never record plan limits, but Claude Code passes them to the status line command: `rate_limits.seven_day.used_percentage` and `resets_at`, with `five_hour` beside them. A small status line script would save that JSON for the page. The figure updates only while a terminal session is active, so the page shows its age.
 - Headless and tmux chats look different. The sidebar chat icon, the status beside the message box and the session header each show the mode. The planned choice before going headless became the `HEADLESS_CHAT` setting, off by default.
 - Skip laying out entries off screen. CSS `content-visibility: auto` on each entry lets the browser skip the layout and drawing of entries out of view, which helps once many earlier pages are loaded. It needs care first: off-screen entries get a placeholder height until drawn, so jumping to the bottom and keeping it there while entries arrive must wait for their real heights.
+- Show plans written for review. Claude Code is trying out a way to comment on Claude's plan without plan mode. Claude writes the plan to `~/.claude/plans/<session id>-drafts/plan-for-review.md` and is told that a sidebar shows it for your comments, but neither the terminal nor tmux shows that sidebar, so the plan stays unseen. The page could show that file beside the chat, take notes on it the way it does on a reply, and send them back as a message.
 - Refine the context bar colour. The bar uses a light blue, `--context` in `public/style.css`, so it stands apart from the darker blue border of the selected row. The exact shade is not settled.
 
 ## Sessions
@@ -48,7 +49,7 @@ A second test checked the editor route the same way, with Claude Code 2.1.332. S
 ## Install
 
 - An install command. One command that writes the systemd or launchd service with the right paths filled in.
-- macOS permissions of its own. Sessions in the companion's tmux server get their macOS privacy permissions through the service's `node`, so granting one there grants it to every node script. A small app bundle that launchd starts in place of `node` would give the companion its own identity, so its permissions cover only its own sessions.
+- macOS permissions of its own, for the companion itself. Claude sessions the page starts now answer for their own macOS privacy permissions through `native/disclaim`, instead of the service's `node`, where granting one grants it to every node script. The companion's own process still runs as `node`. A small app bundle that launchd starts in place of `node` would give it its own identity, if it ever needs a permission itself.
 
 ## Beyond this project
 

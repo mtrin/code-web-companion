@@ -6,6 +6,11 @@ const home = env.HOME ?? ''
 const TMUX_PATHS = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/home/linuxbrew/.linuxbrew/bin/tmux']
 const NATIVE_CLAUDE = path.join(home, '.local', 'bin', 'claude')
 const list = (value: string | undefined, separator: RegExp) => (value ?? '').split(separator).filter(Boolean)
+// macOS holds the program that started a process responsible for its privacy checks. Started through this helper,
+// Claude answers for itself instead of the companion's node. Built by `npm run build`; native/disclaim.c says how.
+export const DISCLAIM = path.resolve(import.meta.dirname, '..', 'native', 'disclaim')
+const launcher = (value: string | undefined) =>
+  value === 'none' ? [] : value ? list(value, /\s+/) : process.platform === 'darwin' && existsSync(DISCLAIM) ? [DISCLAIM] : []
 const LOG_DIR =
   process.platform === 'darwin'
     ? path.join(home, 'Library', 'Logs', 'code-web-companion')
@@ -20,6 +25,7 @@ export const config = {
   pollMs: Number(env.POLL_MS ?? 750),
   sessionLimit: Number(env.SESSION_LIMIT ?? 80),
   claudeBin: env.CLAUDE_BIN ?? (existsSync(NATIVE_CLAUDE) ? NATIVE_CLAUDE : 'claude'),
+  claudeLauncher: launcher(env.CLAUDE_LAUNCHER),
   claudeWrapper: list(env.CLAUDE_WRAPPER, /\s+/),
   tmuxBin: env.TMUX_BIN ?? TMUX_PATHS.find((file) => existsSync(file)) ?? 'tmux',
   tmuxSocket: env.TMUX_SOCKET ?? 'code-web',
@@ -44,6 +50,7 @@ export const CONFIG_KEYS = [
   'POLL_MS',
   'SESSION_LIMIT',
   'CLAUDE_BIN',
+  'CLAUDE_LAUNCHER',
   'CLAUDE_WRAPPER',
   'TMUX_BIN',
   'TMUX_SOCKET',

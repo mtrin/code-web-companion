@@ -111,7 +111,7 @@ In the sessions the page starts, messages go in through Claude Code's external e
 
 Each session has one Claude Code process at a time, because two processes on one session do not see each other's turns and fork the transcript. The page never starts a second process next to a terminal, and a headless chat leaves by itself when the session is opened in a terminal.
 
-The Claude processes the page starts, in its tmux server or headless, get the environment of your login shell, started from your home folder the way tmux starts one, so `PATH` and tool versions match a terminal. `CLAUDE_WRAPPER` can put a command in front of Claude Code, such as a sandbox.
+The Claude processes the page starts, in its tmux server or headless, get the environment of your login shell, started from your home folder the way tmux starts one, so `PATH` and tool versions match a terminal. `CLAUDE_WRAPPER` can put a command in front of Claude Code, such as a sandbox. On macOS the helper described under [The companion's tmux server](#the-companions-tmux-server) comes first, then the wrapper, then Claude; `CLAUDE_LAUNCHER` replaces the helper or turns it off.
 
 ### Start a new session
 
@@ -127,7 +127,7 @@ The page keeps the sessions it starts in a tmux server of its own, on the socket
 
 Claude keeps running there until you leave the chat, or until it exits some other way, such as `/exit` typed in the terminal panel or an attached terminal. The sidebar marks those sessions as open, as it does for any terminal. Leaving closes it: after the second click, the page presses Ctrl+C, which clears anything left in Claude's input, and sends `/exit`. If Claude is in the middle of a turn, it finishes the turn first. If it waits for an answer, leaving is refused until you answer. Closing ends any background shell Claude started, as `/exit` in a terminal does, and joining again resumes the session from its transcript. The server keeps running when the companion restarts. The page links to every Claude running there when it starts and every minute after, so those sessions show as joined, and can be left, without a click on join first.
 
-On macOS, privacy permissions follow the app a process traces back to. For Claude sessions in this server, and every tool they run, that is the service's `node`, not your terminal app, so the permissions you gave your terminal do not apply there. Requests for Files and Folders, Automation, Accessibility, Screen Recording or App Management are made in the name of "node", and macOS names "node" when it blocks one. A permission granted to `node` applies to every node script on the Mac.
+On macOS, privacy permissions follow the app a process traces back to. Left alone, for Claude sessions in this server, and every tool they run, that would be the service's `node`, not your terminal app: requests for Files and Folders, Automation, Accessibility, Screen Recording or App Management would be made in the name of "node", macOS would name "node" when it blocks one, and a permission granted to `node` applies to every node script on the Mac. So the companion starts Claude, here and headless, through a small helper, `native/disclaim`, that makes Claude answer for itself. Those requests are then made in the name of Claude Code, which macOS knows by Anthropic's signature as `com.anthropic.claude-code`, and they cover the tools Claude runs too. Grant what it needs once, in System Settings under Privacy & Security, or when macOS asks. The permissions you gave your terminal still do not apply to these sessions, and a session started before the helper keeps `node` until Claude restarts. Claude Code's signature names only that identifier and Anthropic's team, so a grant should carry over to new Claude Code versions; that has not yet been seen across an update. `npm ci` and `npm run build` build the helper when the Xcode command line tools are installed; without it, the companion starts Claude as before, and its log says so. The helper uses a private macOS call, `responsibility_spawnattrs_setdisclaim`.
 
 For sessions in this server, a Terminal button in the session header opens Claude's real screen in a panel beside the chat, under the header, fed by tmux control mode (`tmux -C`). The header spans both, so opening the panel leaves its buttons where they are. Opening the panel hides the sidebar to make room, and closing it brings back what was there before, so a sidebar you hid yourself stays hidden. If you show the sidebar while the panel is open, it stays shown, and moving to another session shows it too. A sidebar folded to its strip stays folded. On a narrow window the panel takes the whole frame. Keys typed there go to Claude, Escape included, and the page's own shortcuts do not fire, so the notes view and the terminal stay apart. Approvals, questions and pickers are answered there. The panel opens by itself, with the keyboard in it, when Claude starts waiting for an answer, and the page never moves the keyboard out of it.
 
@@ -168,6 +168,8 @@ Install Node.js and tmux with Homebrew, then follow the same steps:
 brew install node tmux
 ```
 
+The Xcode command line tools, from `xcode-select --install`, let `npm ci` build the helper that gives the Claude sessions the page starts their own macOS privacy permissions instead of `node`'s; see [The companion's tmux server](#the-companions-tmux-server). They are optional.
+
 On Linux the server finds running Claude Code processes through `/proc`; macOS has no `/proc`, so there it reads the same facts from `ps`. On macOS 15 with Claude Code 2.1.332, sessions open in a terminal show as open in the sidebar, and every chat route and archive work. If a session open in a terminal ever shows as closed, do not join it: joining would start a second Claude process on it and fork its transcript.
 
 ### Run it as a service
@@ -204,6 +206,7 @@ All settings are environment variables.
 | `ARCHIVE_DIR`      | `~/.claude/archive`                                                 | Where archived sessions go                                                                           |
 | `SESSION_REGISTRY` | `~/.claude/sessions`                                                | Claude Code's list of running sessions                                                               |
 | `CLAUDE_BIN`       | `~/.local/bin/claude` if present, else `claude` on `PATH`           | Claude Code executable for the chats the page starts                                                 |
+| `CLAUDE_LAUNCHER`  | `native/disclaim` on macOS when it is built, else none              | Command put first, before `CLAUDE_WRAPPER`; `none` turns off the macOS helper                        |
 | `CLAUDE_WRAPPER`   | none                                                                | Command and arguments put in front of Claude Code for the chats the page starts, such as a sandbox   |
 | `TMUX_BIN`         | `tmux` from Homebrew or `/usr/local/bin` if present, else on `PATH` | tmux for terminal chats and the companion's tmux server                                              |
 | `TMUX_SOCKET`      | `code-web`                                                          | Socket name of the companion's tmux server, as in `tmux -L code-web`                                 |
@@ -233,7 +236,7 @@ Your login shell's variables, tokens included, reach a session the page starts t
 
 ## Development
 
-`npm run dev` restarts on file changes, and `npm run check` runs the TypeScript check. Use another port, such as `PORT=7880`, next to a running service. `npm ci` also bundles CodeMirror and xterm.js into `public/vendor` through the `prepare` script; after changing a file in `web/`, run `npm run build`. Code block languages load from `public/vendor/chunks` only when a reply uses them. Mermaid is a runtime dependency rather than a bundle: the server draws diagrams with it, loading each diagram type the first time a reply uses it, so the page loads no diagram code.
+`npm run dev` restarts on file changes, and `npm run check` runs the TypeScript check. Use another port, such as `PORT=7880`, next to a running service. `npm ci` also bundles CodeMirror and xterm.js into `public/vendor` through the `prepare` script, and on macOS builds `native/disclaim`; after changing a file in `web/` or `native/`, run `npm run build`. Code block languages load from `public/vendor/chunks` only when a reply uses them. Mermaid is a runtime dependency rather than a bundle: the server draws diagrams with it, loading each diagram type the first time a reply uses it, so the page loads no diagram code.
 
 The sidebar footer shows the version that is running: the `version` from `package.json`, with `+N` when the clone is N commits past the `v<version>` tag, the git commit and its date, and "local changes" when the clone has uncommitted edits to tracked files. The server reads them once at startup, so after pulling an update the footer changes only when the service restarts. Hovering it gives the full details, and `/api/version` returns them as JSON. A pull request that adds a feature raises the minor version in `package.json` and `package-lock.json`, and one that only fixes raises the patch version; after the merge, the merge commit gets the matching `v<version>` tag.
 
@@ -276,6 +279,8 @@ The server is Node running TypeScript directly through type stripping, so the co
 | `public/terminal.js`                 | The terminal panel: xterm.js fed by the output stream, typing sent back                                                    |
 | `web/codemirror.js`                  | CodeMirror modules both editors use, bundled by `npm run build`                                                            |
 | `web/xterm.js`, `web/xterm.css`      | xterm.js and its stylesheet, bundled by `npm run build`                                                                    |
+| `native/disclaim.c`                  | macOS helper that starts Claude so it answers for its own privacy permissions, not `node`                                  |
+| `native/build.sh`                    | Builds the helper on macOS when the Xcode command line tools are there; skipped elsewhere                                  |
 | `code-web-companion.service`         | Example systemd user unit                                                                                                  |
 | `com.mtrin.code-web-companion.plist` | Example launchd agent for macOS                                                                                            |
 

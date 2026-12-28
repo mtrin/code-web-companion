@@ -117,7 +117,7 @@ export class ChatRegistry {
     this.emit(id, this.status(id))
     try {
       if (!(await this.tmuxWeb.has(name))) {
-        const command = [...this.config.claudeWrapper, this.config.claudeBin, '--resume', id]
+        const command = [...this.config.claudeLauncher, ...this.config.claudeWrapper, this.config.claudeBin, '--resume', id]
         const shell = await shellEnvironment()
         const env = { ...shell, ...editorEnvironment(shell, this.config, name) }
         await this.tmuxWeb.start({ name, cwd, command, env, cols: START_COLS, rows: START_ROWS })
@@ -153,7 +153,7 @@ export class ChatRegistry {
     let name = `cc-new-${randomBytes(4).toString('hex')}`
     const shell = await shellEnvironment()
     const env = { ...shell, ...editorEnvironment(shell, this.config, name) }
-    await this.tmuxWeb.start({ name, cwd, command: [...this.config.claudeWrapper, this.config.claudeBin], env, cols: START_COLS, rows: START_ROWS })
+    await this.tmuxWeb.start({ name, cwd, command: [...this.config.claudeLauncher, ...this.config.claudeWrapper, this.config.claudeBin], env, cols: START_COLS, rows: START_ROWS })
     const { id, entry } = await this.waitForNew(name)
     if (await this.tmuxWeb.rename(name, `cc-${id.slice(0, 8)}`)) name = `cc-${id.slice(0, 8)}`
     logEvent('chat', id, `new session started in ${cwd}`)

@@ -106,7 +106,7 @@ export class ChatHost implements ChatLink {
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         includePartialMessages: true,
         canUseTool: this.ask,
-        spawnClaudeCodeProcess: wrappedSpawn(config.claudeWrapper, (text) => (this.stderr = (this.stderr + text).slice(-STDERR_TAIL_CHARS))),
+        spawnClaudeCodeProcess: wrappedSpawn([...config.claudeLauncher, ...config.claudeWrapper], (text) => (this.stderr = (this.stderr + text).slice(-STDERR_TAIL_CHARS))),
       },
     })
     this.session = session
