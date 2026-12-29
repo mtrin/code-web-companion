@@ -9,6 +9,8 @@ import {
   WidgetType,
   drawSelection,
   ensureSyntaxTree,
+  history,
+  historyKeymap,
   keymap,
   languages,
   markdown,
@@ -20,6 +22,7 @@ import {
   tooltips,
 } from '/vendor/codemirror.js'
 import { heightIn, onlyIndex, textInView } from './align.js'
+import { editsOf } from './edits.js'
 import { MAC, hint } from './keys.js'
 import { renderedMarkdown } from './preview.js'
 import { HIGHLIGHT, createNoteEditor } from './prompt.js'
@@ -44,6 +47,12 @@ const BLOCKS = new Set(['BulletList', 'OrderedList', 'Blockquote'])
 const TABLE_ROWS = new Set(['TableRow', 'TableHeader'])
 const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' })
 const words = new Intl.Segmenter(undefined, { granularity: 'word' })
+
+const DIFF_ICON =
+  '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2.5v6M5 5.5h6M5 12.5h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+
+const CLEAR_ICON =
+  '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9.5 2.5l4 4-6.5 6.5H4.5l-2-2zM6 6l4 4M7 13h6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
 export const COLLAPSE_ICON =
   '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9.5 2.5v4h4M6.5 13.5v-4h-4M9.5 6.5l4.5-4.5M6.5 9.5L2 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
@@ -397,6 +406,10 @@ function findNote(saved, note, number, older) {
   return which ? `[${number}] is ${which} in its reply.` : ''
 }
 
+function edited(saved) {
+  return typeof saved?.draft === 'string' && saved.draft.trimEnd() !== saved.text.trimEnd()
+}
+
 function quoteItem(text, note, number) {
   const quote = text
     .slice(note.from, note.to)
@@ -415,6 +428,14 @@ export function createAnnotator(host) {
       <span class="an-title">Last reply</span>
       <span class="an-status"></span>
       <button type="button" class="an-newer" data-act="newer" hidden></button>
+      <span class="an-look an-mode" role="group" aria-label="What a click in the reply does">
+        <button type="button" data-mode="annotate" title="Click to select text and take notes on it">Annotate</button>
+        <button type="button" data-mode="edit" title="Type in the reply. Your changes go out as a diff">Edit</button>
+      </span>
+      <span class="an-edit-tools">
+        <button type="button" class="an-icon" data-act="diff" aria-label="Diff" title="Diff on: your changes go out as a diff. Off: the page goes as it stands, as your message">${DIFF_ICON}</button>
+        <button type="button" class="an-icon" data-act="clear" aria-label="Clear" title="Clear the page, to write a new message. Undo brings it back">${CLEAR_ICON}</button>
+      </span>
       <span class="an-look" role="group" aria-label="How the reply is shown">
         <button type="button" data-look="rendered" title="Show the reply formatted. ${hint('Mod+M')} switches">Rendered</button>
         <button type="button" data-look="source" title="Show the reply as Markdown text. ${hint('Mod+M')} switches">Markdown</button>
@@ -445,6 +466,7 @@ export function createAnnotator(host) {
     notes: part('.an-notes'),
   }
   const noteEditor = createNoteEditor(pop.querySelector('.note-editor'), { save: () => save(), cancel: () => cancel() })
+  const diffButton = panel.querySelector('[data-act="diff"]')
   const removeButton = pop.querySelector('[data-act="remove"]')
   const saveButton = pop.querySelector('[data-act="save"]')
 
@@ -464,8 +486,12 @@ export function createAnnotator(host) {
   let held = null
   let settling = false
   let rendered = localStorage.getItem(LOOK_STORE) !== 'source'
+  let editing = false
 
   const look = new Compartment()
+  const mode = new Compartment()
+  // Annotate keeps the reply as Claude wrote it, and a click selects a clause; Edit lets you type in it.
+  const modeFor = () => (editing ? [history(), keymap.of(historyKeymap)] : [EditorState.readOnly.of(true), clickRules])
   const formatted = renderedMarkdown({ tables: () => host.tables(), codes: () => host.codes(), breaks: () => host.breaks(reply?.starts ?? []) })
   const lookFor = () => (rendered ? formatted : syntaxHighlighting(HIGHLIGHT))
   const setNotes = StateEffect.define()
@@ -485,9 +511,15 @@ export function createAnnotator(host) {
       ),
   })
 
+  // Notes follow your edits: their ranges move with the text, and a note whose text is all deleted goes.
   const notesField = StateField.define({
     create: () => [],
     update(notes, tr) {
+      if (tr.docChanged && notes.length) {
+        notes = notes
+          .map((note) => ({ ...note, from: tr.changes.mapPos(note.from, 1), to: tr.changes.mapPos(note.to, -1) }))
+          .filter((note) => note.from < note.to)
+      }
       for (const effect of tr.effects) if (effect.is(setNotes)) notes = effect.value
       return notes
     },
@@ -497,6 +529,7 @@ export function createAnnotator(host) {
   const targetField = StateField.define({
     create: () => null,
     update(target, tr) {
+      if (target && tr.docChanged) target = null
       for (const effect of tr.effects) if (effect.is(setTarget)) target = effect.value
       return target
     },
@@ -510,10 +543,8 @@ export function createAnnotator(host) {
 
   const extensions = [
     markdown({ base: markdownLanguage, codeLanguages: languages }),
-    EditorState.readOnly.of(true),
     EditorView.lineWrapping,
     drawSelection(),
-    clickRules,
     tooltips({ tooltipSpace: () => visibleArea() }),
     keymap.of([
       { key: 'Enter', run: () => aim() },
@@ -527,7 +558,7 @@ export function createAnnotator(host) {
         return true
       },
       mousemove(event) {
-        pointer = event.buttons || event.target.closest('.cm-tooltip') ? null : { x: event.clientX, y: event.clientY }
+        pointer = editing || event.buttons || event.target.closest('.cm-tooltip') ? null : { x: event.clientX, y: event.clientY }
         schedulePreview()
       },
       mouseleave() {
@@ -589,6 +620,13 @@ export function createAnnotator(host) {
 
   function onUpdate(update) {
     if (update.heightChanged) settle()
+    if (update.docChanged && reply) {
+      reply.starts = reply.starts?.map((start) => update.changes.mapPos(start, 1))
+      message = null
+      persist()
+      paintStatus()
+      host.changed()
+    }
     if (update.startState.field(notesField) !== update.state.field(notesField)) {
       message = null
       persist()
@@ -609,12 +647,21 @@ export function createAnnotator(host) {
     } catch {}
   }
 
+  // A reply is kept while it has notes or edits: Claude's text, and your draft of it when you changed it. starts and
+  // the notes' ranges are in the draft; base keeps where the parts start in Claude's text.
   function persist() {
-    if (!replyId) return
+    if (!replyId || !reply) return
     const list = notes()
-    if (list.length) store.replies[replyId] = { key: reply.key, text: reply.text, starts: reply.starts ?? null, ts: reply.ts ?? '', notes: list }
+    const draft = view.state.doc.toString()
+    const saved = { key: reply.key, text: reply.text, starts: reply.base ?? null, ts: reply.ts ?? '', notes: list }
+    if (edited({ text: reply.text, draft })) Object.assign(saved, { draft, draftStarts: reply.starts ?? null }, reply.whole ? { whole: true } : {})
+    if (list.length || saved.draft !== undefined) store.replies[replyId] = saved
     else delete store.replies[replyId]
     writeStore()
+  }
+
+  function isEdited() {
+    return Boolean(view && reply) && edited({ text: reply.text, draft: view.state.doc.toString() })
   }
 
   // Replies with notes in the order the message sends them: as they appear in the chat, then by time for any the page
@@ -622,7 +669,7 @@ export function createAnnotator(host) {
   function notedReplies() {
     const order = new Map(host.replies(session).map((item, index) => [item.id, index]))
     return Object.entries(store.replies)
-      .filter(([, saved]) => saved.notes?.length)
+      .filter(([, saved]) => saved.notes?.length || edited(saved))
       .sort(([a, x], [b, y]) => (order.get(a) ?? -1) - (order.get(b) ?? -1) || String(x.ts).localeCompare(String(y.ts)))
   }
 
@@ -638,12 +685,33 @@ export function createAnnotator(host) {
   function load(data, saved = []) {
     replyId = data.id
     following = onLast()
-    reply = { key: data.key, text: data.text, starts: data.starts, ts: data.ts }
+    const draft = edited(data) ? data.draft : null
+    reply = {
+      key: data.key,
+      text: data.text,
+      base: data.starts,
+      starts: draft === null ? data.starts : (data.draftStarts ?? data.starts),
+      ts: data.ts,
+      whole: draft !== null && Boolean(data.whole),
+    }
     newer = null
     message = null
     noteEditor.set('')
     base = offsetOf(replyId)
-    const state = EditorState.create({ doc: data.text, extensions: [extensions, look.of(lookFor()), notesField.init(() => saved)] })
+    const create = () =>
+      EditorState.create({ doc: draft ?? data.text, extensions: [extensions, look.of(lookFor()), mode.of(modeFor()), notesField.init(() => saved)] })
+    let state
+    try {
+      state = create()
+    } catch (error) {
+      // Text the Rendered look cannot draw, such as a draft you broke mid-edit, still opens: as Markdown.
+      if (!rendered) throw error
+      console.error(error)
+      rendered = false
+      paintLook()
+      state = create()
+      message = { text: 'Could not show this reply formatted, so it is shown as Markdown', error: true }
+    }
     if (view) view.setState(state)
     else view = new EditorView({ state, parent: parts.editor })
     // Style the whole reply now: bold text that arrives later would wrap the lines anew.
@@ -656,8 +724,8 @@ export function createAnnotator(host) {
   function show(target) {
     const live = host.replies(session).find((item) => item.id === target) ?? null
     const saved = store.replies[target]
-    if (saved?.notes?.length) {
-      load({ id: target, ...saved }, saved.notes)
+    if (saved?.notes?.length || edited(saved)) {
+      load({ id: target, ...saved }, saved.notes ?? [])
       if (live && live.key !== saved.key) newer = live
     } else {
       load(live ?? { id: target, key: '', text: '', ts: '' })
@@ -682,11 +750,11 @@ export function createAnnotator(host) {
   }
 
   function hasWork() {
-    return notes().length > 0 || noteEditor.text().trim() !== ''
+    return notes().length > 0 || noteEditor.text().trim() !== '' || isEdited()
   }
 
   function aim() {
-    if (!view) return false
+    if (!view || editing) return false
     const range = view.state.selection.main
     if (range.empty) return false
     const target = view.state.field(targetField)
@@ -784,11 +852,19 @@ export function createAnnotator(host) {
         out.push(line)
         if (which) hidden.push(which)
       }
-      for (const note of saved.notes) {
-        out.push(quoteItem(saved.text, note, ++number))
-        const where = findNote(saved, note, number, !last)
+      // Notes on an edited reply quote your draft, and find their record in it.
+      const shown = edited(saved) ? { ...saved, text: saved.draft, starts: saved.draftStarts ?? saved.starts } : saved
+      // With Diff off the draft goes as it stands, as your own text; with it on, as the changes you made.
+      if (edited(saved) && saved.whole && saved.draft.trim()) out.push(saved.draft.trim())
+      const changes = edited(saved) && !saved.whole ? editsOf(saved.text, saved.draft) : null
+      if (changes?.lead) out.push(changes.lead)
+      if (changes?.block) out.push(`I edited ${older ? 'it' : 'your last reply'}. [-…-] is your wording and {+…+} is mine:`, changes.block)
+      for (const note of saved.notes ?? []) {
+        out.push(quoteItem(shown.text, note, ++number))
+        const where = findNote(shown, note, number, !last)
         if (where) hidden.push(where)
       }
+      if (changes?.trail) out.push(changes.trail)
     }
     if (older || hidden.length) out.push(forClaude(older, hidden))
     return out.join('\n\n')
@@ -809,7 +885,13 @@ export function createAnnotator(host) {
     if (!view) return
     noteEditor.set('')
     base = 0
-    view.dispatch({ effects: [setNotes.of([]), setTarget.of(null)] })
+    // Back to Claude's text, so the next notes or edits start from what it wrote.
+    if (reply && isEdited()) load({ id: replyId, key: reply.key, text: reply.text, starts: reply.base, ts: reply.ts })
+    else view.dispatch({ effects: [setNotes.of([]), setTarget.of(null)] })
+  }
+
+  function edits(id) {
+    return Object.values((id === session ? store : readStore(id)).replies).filter(edited).length
   }
 
   function count(id) {
@@ -835,9 +917,10 @@ export function createAnnotator(host) {
   function takeNewer() {
     if (!newer) return
     const total = notes().length
-    if (total && !parts.newer.classList.contains('armed')) {
+    const lost = [total && `${total} note${total === 1 ? '' : 's'}`, isEdited() && 'your edits'].filter(Boolean).join(' and ')
+    if (lost && !parts.newer.classList.contains('armed')) {
       parts.newer.classList.add('armed')
-      parts.newer.textContent = `Drop ${total} note${total === 1 ? '' : 's'}?`
+      parts.newer.textContent = `Drop ${lost}?`
       clearTimeout(armTimer)
       armTimer = setTimeout(() => paintNewer(), ARM_MS)
       return
@@ -856,6 +939,7 @@ export function createAnnotator(host) {
     paintNotes()
     paintStatus()
     paintPop()
+    paintMode()
   }
 
   // Which reply this is, with what it answered on hover.
@@ -938,11 +1022,64 @@ export function createAnnotator(host) {
       localStorage.setItem(LOOK_STORE, rendered ? 'rendered' : 'source')
       if (view) {
         const [spot] = textShown()
-        view.dispatch({ effects: look.reconfigure(lookFor()) })
+        try {
+          view.dispatch({ effects: look.reconfigure(lookFor()) })
+        } catch (error) {
+          console.error(error)
+          rendered = false
+          say('Could not show this reply formatted, so it stays as Markdown', true)
+        }
         if (spot) keep(spot.pos, spot.y)
       }
     }
     paintLook()
+  }
+
+  // Switching to Edit takes what you had typed in the message box into the reply, after Claude's text, because in Edit
+  // the text after the reply is your message and the box is hidden.
+  function setMode(next) {
+    if (next !== editing) {
+      editing = next
+      panel.classList.toggle('editing', editing)
+      if (view) {
+        view.dispatch({ effects: [mode.reconfigure(modeFor()), setTarget.of(null), setPreview.of(null)] })
+        const words = editing ? host.takePrompt().trim() : ''
+        if (words) {
+          const end = view.state.doc.length
+          const gap = view.state.doc.toString().endsWith('\n\n') ? '' : view.state.doc.toString().endsWith('\n') ? '\n' : '\n\n'
+          view.dispatch({ changes: { from: end, insert: gap + words }, selection: EditorSelection.cursor(end + gap.length + words.length) })
+        }
+        if (editing) view.focus()
+      }
+      noteEditor.set('')
+      paintStatus()
+    }
+    paintMode()
+  }
+
+  function paintMode() {
+    for (const button of panel.querySelectorAll('[data-mode]')) {
+      button.setAttribute('aria-pressed', String((button.dataset.mode === 'edit') === editing))
+    }
+    diffButton.setAttribute('aria-pressed', String(!reply?.whole))
+  }
+
+  function toggleDiff() {
+    if (!reply) return
+    reply.whole = !reply.whole
+    persist()
+    paintMode()
+    paintStatus()
+    host.changed()
+  }
+
+  // Clearing turns Diff off: a diff against an empty page would only say everything was removed.
+  function clearPage() {
+    if (!view || !reply || !view.state.doc.length) return
+    reply.whole = true
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, selection: EditorSelection.cursor(0) })
+    paintMode()
+    view.focus()
   }
 
   function paintLook() {
@@ -956,8 +1093,8 @@ export function createAnnotator(host) {
     parts.newer.classList.remove('armed')
     parts.newer.hidden = !newer
     parts.newer.textContent = 'Newer reply'
-    parts.newer.title = notes().length
-      ? 'Load this reply with the text Claude added since. Two clicks, because it drops these notes'
+    parts.newer.title = notes().length || isEdited()
+      ? 'Load this reply with the text Claude added since. Two clicks, because it drops your notes and edits on it'
       : 'Load this reply with the text Claude added since'
   }
 
@@ -985,7 +1122,12 @@ export function createAnnotator(host) {
     const plural = (n) => `${n} note${n === 1 ? '' : 's'}`
     let idle = 'Click for a clause, again for its sentence, paragraph and block. Hold for a word, or drag. Then type a note'
     if (!reply?.text) idle = 'No reply from Claude yet'
-    else if (here) {
+    else if (editing && reply.whole) idle = 'Diff off: this page goes as it stands, as your message'
+    else if (editing) {
+      idle = isEdited()
+        ? 'Edited. Your changes go out as a diff with your message; text before or after the reply goes as your own words'
+        : 'Type anywhere in the reply. Text you add after it is your message'
+    } else if (here) {
       const others = elsewhere ? `, ${elsewhere} on other replies` : ''
       idle = `${plural(here)} here${others}. They go out with your message, each with its quote`
     } else if (elsewhere) idle = `${plural(elsewhere)} on other replies. Click for a clause, again for more, hold for a word`
@@ -1050,7 +1192,7 @@ export function createAnnotator(host) {
   // Ctrl+click (Cmd on a Mac) on a link opens it, and leaves the selection and any open note as they are.
   // It opens after the click event, or the browser would see Ctrl held and open the tab in the background.
   function linkAt(event) {
-    if (!view || event.button !== 0 || !opens(event) || !event.target.closest('.cm-content')) return null
+    if (!view || event.button !== 0 || !opens(event) || !event.target.closest('.an-editor .cm-content')) return null
     const shown = event.target.closest('.cm-md-link')
     if (rendered && !shown) return null
     const pos = shown ? view.posAtDOM(shown) : view.posAtCoords({ x: event.clientX, y: event.clientY })
@@ -1098,7 +1240,7 @@ export function createAnnotator(host) {
   )
 
   panel.addEventListener('mouseup', (event) => {
-    if (pressedLink) return
+    if (pressedLink || editing) return
     if (event.button !== 0 || !event.target.closest('.an-editor') || event.target.closest('.note-pop, .cm-badge')) return
     setTimeout(aim)
   })
@@ -1115,15 +1257,20 @@ export function createAnnotator(host) {
     if (note) return edit(note.dataset.note)
     const choice = event.target.closest('button[data-look]')
     if (choice) return setLook(choice.dataset.look === 'rendered')
+    const modeChoice = event.target.closest('button[data-mode]')
+    if (modeChoice) return setMode(modeChoice.dataset.mode === 'edit')
     const action = event.target.closest('button[data-act]')?.dataset.act
     if (action === 'save') save()
     else if (action === 'remove') removeNote()
     else if (action === 'copy') copy()
     else if (action === 'newer') takeNewer()
+    else if (action === 'diff') toggleDiff()
+    else if (action === 'clear') clearPage()
     else if (action === 'collapse') host.collapse()
   })
 
   paintLook()
+  paintMode()
 
   return {
     panel,
@@ -1136,6 +1283,7 @@ export function createAnnotator(host) {
     blocked,
     clear,
     count,
+    edits,
     onLast: () => !reply || onLast(),
     noted: () => (prepare() ? new Set(notedReplies().map(([id]) => id)) : new Set()),
     toggleLook: () => setLook(!rendered),

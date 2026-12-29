@@ -442,7 +442,9 @@ function build(state, shown) {
   }
   const hidden = settle(swaps)
   for (const item of hidden) {
-    const deco = item.block ? HIDE_LINE : item.widget ? Decoration.replace({ widget: item.widget }) : HIDE
+    // A row short of cells gets its empty cells at a point, which only a widget can take: a replacement needs a range.
+    const point = item.from === item.to
+    const deco = item.block ? HIDE_LINE : item.widget ? (point ? Decoration.widget({ widget: item.widget, side: -1 }) : Decoration.replace({ widget: item.widget })) : HIDE
     ranges.push(deco.range(item.from, item.to))
   }
   return {

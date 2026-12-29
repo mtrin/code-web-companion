@@ -153,6 +153,11 @@ const annotator = createAnnotator({
   tables: tableWidths,
   codes: codeHeights,
   breaks: messageBreaks,
+  takePrompt: () => {
+    const text = prompt.text()
+    if (text) prompt.clear()
+    return text
+  },
 })
 const prompt = createPrompt(els.message, { send: sendMessage, changed: saveDraft })
 const terminal = createTerminal(els.terminal, { post: api, report })
@@ -1203,9 +1208,12 @@ function saveDraft() {
 
 function paintChip() {
   const count = current ? annotator.count(current.id) : 0
-  els.notesChip.hidden = !count || expanded
-  els.notesChip.textContent = `${count} note${count === 1 ? '' : 's'}`
-  els.notesChip.title = "Notes on Claude's replies. They go out with your message. Click to see them"
+  const edits = current ? annotator.edits(current.id) : 0
+  els.notesChip.hidden = !(count || edits) || expanded
+  els.notesChip.textContent = [count && `${count} note${count === 1 ? '' : 's'}`, edits && `${edits} edited repl${edits === 1 ? 'y' : 'ies'}`]
+    .filter(Boolean)
+    .join(', ')
+  els.notesChip.title = "Notes on and edits to Claude's replies. They go out with your message. Click to see them"
   paintNoted()
 }
 
@@ -1284,7 +1292,8 @@ function messageBreaks(starts) {
 
 function viewport() {
   const area = els.reading.getBoundingClientRect()
-  const bottom = els.dock.hidden ? area.bottom : Math.min(area.bottom, els.dock.getBoundingClientRect().top)
+  const docked = !els.dock.hidden && !inNotes()
+  const bottom = docked ? Math.min(area.bottom, els.dock.getBoundingClientRect().top) : area.bottom
   return { left: area.left, right: area.right, top: area.top, bottom }
 }
 
@@ -1302,7 +1311,25 @@ function place() {
   } else if (annotator.panel.parentElement !== els.entries) {
     els.entries.append(annotator.panel)
   }
+  if (els.dock.parentElement !== annotator.panel) moveDock(annotator.panel)
   annotator.measure()
+}
+
+// The message box belongs to the notes view while it is open: it leaves the bottom of the screen and sits under the
+// notes, so the view reads as the prompt grown around the reply. It goes back when the view closes.
+function inNotes() {
+  return els.dock.classList.contains('in-notes')
+}
+
+function moveDock(parent) {
+  const inside = parent === annotator.panel
+  if (inside) parent.append(els.dock)
+  else els.draft.after(els.dock)
+  els.dock.classList.toggle('in-notes', inside)
+  els.dock.classList.remove('arrived')
+  void els.dock.offsetWidth
+  els.dock.classList.add('arrived')
+  scheduleToBottom()
 }
 
 function atBottom() {
@@ -1337,6 +1364,7 @@ function openLink({ url, label }) {
 
 function unplace() {
   for (const article of els.entries.querySelectorAll(':scope > article.morphed')) article.classList.remove('morphed')
+  if (els.dock.parentElement === annotator.panel) moveDock(els.reading)
   annotator.panel.remove()
 }
 
@@ -1597,17 +1625,26 @@ function scheduleToBottom() {
   })
 }
 
+// The arrow leads to the bottom, or in the notes view to the message box, wherever the view put it.
 function paintToBottom() {
-  const far = Boolean(current) && els.reading.scrollHeight - els.reading.scrollTop - els.reading.clientHeight > TO_BOTTOM_PX
+  const area = viewport()
+  const far =
+    Boolean(current) &&
+    (inNotes()
+      ? els.dock.getBoundingClientRect().bottom > area.bottom + 4
+      : els.reading.scrollHeight - els.reading.scrollTop - els.reading.clientHeight > TO_BOTTOM_PX)
   els.toBottom.hidden = !far
   if (!far) return
-  const area = viewport()
   els.toBottom.style.left = `${(area.left + area.right) / 2}px`
   els.toBottom.style.top = `${area.bottom - TO_BOTTOM_GAP}px`
 }
 
 els.toBottom.innerHTML = DOWN_ICON
-els.toBottom.addEventListener('click', () => els.reading.scrollTo({ top: els.reading.scrollHeight, behavior: 'smooth' }))
+els.toBottom.addEventListener('click', () => {
+  if (!inNotes()) return els.reading.scrollTo({ top: els.reading.scrollHeight, behavior: 'smooth' })
+  const gap = els.dock.getBoundingClientRect().bottom - viewport().bottom + TO_BOTTOM_GAP / 2
+  els.reading.scrollBy({ top: gap, behavior: 'smooth' })
+})
 els.older.addEventListener('click', () => void loadOlder())
 new IntersectionObserver((items) => items.some((item) => item.isIntersecting) && void loadOlder(), {
   root: els.reading,

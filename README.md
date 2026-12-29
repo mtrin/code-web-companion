@@ -40,6 +40,8 @@ A thin bar along the bottom of each sidebar row fills in proportion to the sessi
 
 Ctrl+G (⌘G on a Mac), or the notes button by Send, turns the reply in view into a notes view where it stands, so you can answer it point by point instead of as a whole. At the bottom of the chat that is the last reply; scrolled up, it is the reply across the middle of the reading view. Ctrl+G again, Esc or the collapse button puts the normal reply back. The notes view lays the reply out as the reading view does, and the line in the middle of the screen stays where it is when you switch either way. Any other reply opens the same way from the notes icon beside its copy button. While the notes view is open, a click in another reply moves the view onto that reply, in place, and selects the clause you clicked, as a click in the notes view would; when the clicked text appears more than once in the reply, the view moves and selects nothing. A note being written blocks the move until it is saved or closed. Each reply keeps its own notes, and a reply with notes waiting keeps its notes icon lit. The title says which reply it is, "Last reply" or the date and time of an earlier one, with the prompt it answered, or the task it followed, on hover. The reply shows rendered by default, with aligned tables and coloured code blocks; the Rendered and Markdown buttons, or Ctrl+M (⌘M), switch to the Markdown source and back, and notes stay in place across the switch.
 
+While the notes view is open, the message box is part of it rather than pinned to the bottom of the screen: it sits under the reply and its notes, past a thin rule, with no frame of its own, in the reply's font and width, and it follows the Rendered and Markdown switch for its type, though your own Markdown shows as typed. Its placeholder reads "Your message…", it grows with what you write instead of scrolling inside itself, and Send and the chat state stay on one line under it. The reply gets the whole screen, and on a long reply the arrow that leads to the bottom shows whenever the message box is below the screen and scrolls it into view. Closing the view puts the box back at the bottom.
+
 A click selects the clause under the pointer, and each click on the selection grows it one step: the sentence; the paragraph; then each list item, list and quote around it, so a nested item steps out through its list to the parent item and the outer list. A clause ends at a comma, semicolon or colon, a spaced dash or hyphen, an arrow (`→`, `->`, `=>`), a bracket or a line break, and a bold lead-in at the start of a line, such as `**Claim.**`, is a clause of its own; separators inside inline code and links do not count. The click after the largest step starts again at the clause, and a step that would select the same text as the one before is skipped. In a table the steps are clause, sentence, cell, row and table, and a click on the padding or the `|` beside a cell counts as that cell; in a code block, line and whole block. Holding the button still for 0.4 s selects the word instead. Before you click, a faint dotted line under the pointer marks what the click would select. Ctrl+click (⌘-click on a Mac) on a link opens it and leaves the selection as it is. Dragging selects whole words, from the word where it starts to the word under the pointer. A selection opens a note box beside it, a small Markdown editor: Enter adds a line, Ctrl+Enter (⌘↩) saves, Esc closes. Saved notes are numbered, colour the text they quote, and appear in a list under the reply. The numbers run on across replies, in the order the message sends them.
 
 Notes go out with your message. Send posts the notes first, each with its quote, then a `---` line, then the text of the message box:
@@ -94,6 +96,26 @@ What only Claude needs goes in the HTML comment at the end of the notes:
 In your prompt on the page, that comment folds into a faint `for Claude` label: a click shows it, and another hides it. Only the page's own comment folds. An HTML comment you write yourself shows as typed and reaches Claude as written, as it did in a Claude Code 2.1.332 session, and the copy button copies the whole message, comment included.
 
 Notes are kept in the browser per session, for each reply with the reply's text as it was when you noted it and where each of its records starts in that text, until they are sent; sending clears the notes on every reply of the session. Notes kept by an earlier version of the page, on what was then the last reply, carry over. If Claude adds text to a reply after you noted it, a Newer reply button loads the reply as it stands now; when the reply has notes it asks for a second click, because loading drops them.
+
+### Edit a reply, or write over it
+
+The Annotate and Edit buttons in the notes view's bar choose what a click in the reply does. Annotate is the notes view as described above. In Edit the reply stays where it is and becomes a draft of your next message: a click places the cursor, and you type in it in Rendered or Markdown, with undo and redo. The transcript keeps the reply as Claude wrote it. In Rendered, tables, code blocks and diagrams are drawn as finished blocks, so you edit them in Markdown. Text you write after the reply is your message, so in Edit the message box hides, and what you had typed in it moves to the end of the reply when you switch. Notes follow your edits: their highlights move with the text, and a note whose text you delete goes. Edit stays on when you close and reopen the view, until you switch back or reload the page.
+
+Edit has two buttons of its own, joined as a pair. The ± button, Diff, is on by default: Send then sends what you changed, not the whole reply. Off, the page goes as it stands, as your message. The clear button empties the page so you can write a new message there, and turns Diff off, since a diff against an empty page says only that everything went; undo brings the text back and leaves Diff off.
+
+With Diff on, text you add before Claude's first line or after its last, replacing nothing, is your own words and goes as plain text, before or after the edits. The edits go in one block per reply, in git's word-diff style: `[-Claude's words-]` and `{+yours+}`, each change shown in the sentence it sits in, with `…` where the line goes on, and a whole line added or removed shown with the lines of text around it. The diff comes from [jsdiff](https://github.com/kpdecker/jsdiff): lines first, leaving out blank lines, which only separate Markdown blocks, then words within each changed line. Changes in spacing alone, such as a table cell's padding, are left out. Notes on an edited reply quote your draft.
+
+````text
+I edited your last reply. [-…-] is your wording and {+…+} is mine:
+
+```word-diff
+… A drag that ends outside the window can leave listeners attached, so the cleanup must be tested, {+in rendered mode too, +}not assumed. …
+```
+
+Then run the tests.
+````
+
+In your prompt on the page, a ```` ```word-diff ```` block shows Claude's words struck out in red and yours in green, with its lines wrapped; its copy button copies the marks too. Edits are kept in the browser with the notes, as a draft beside the reply's own text, until they are sent, and sending puts the reply back to Claude's text. While the view is closed, the chip by Send counts edited replies beside notes. A Newer reply asks for a second click when the reply has edits, as it does for notes. If the Rendered look cannot draw a draft, the reply opens as Markdown with a message saying so.
 
 ### Chat from the page
 
@@ -236,7 +258,7 @@ Your login shell's variables, tokens included, reach a session the page starts t
 
 ## Development
 
-`npm run dev` restarts on file changes, and `npm run check` runs the TypeScript check. Use another port, such as `PORT=7880`, next to a running service. `npm ci` also bundles CodeMirror and xterm.js into `public/vendor` through the `prepare` script, and on macOS builds `native/disclaim`; after changing a file in `web/` or `native/`, run `npm run build`. Code block languages load from `public/vendor/chunks` only when a reply uses them. Mermaid is a runtime dependency rather than a bundle: the server draws diagrams with it, loading each diagram type the first time a reply uses it, so the page loads no diagram code.
+`npm run dev` restarts on file changes, and `npm run check` runs the TypeScript check. Use another port, such as `PORT=7880`, next to a running service. `npm ci` also bundles CodeMirror, jsdiff and xterm.js into `public/vendor` through the `prepare` script, and on macOS builds `native/disclaim`; after changing a file in `web/` or `native/`, run `npm run build`. Code block languages load from `public/vendor/chunks` only when a reply uses them. Mermaid is a runtime dependency rather than a bundle: the server draws diagrams with it, loading each diagram type the first time a reply uses it, so the page loads no diagram code.
 
 The sidebar footer shows the version that is running: the `version` from `package.json`, with `+N` when the clone is N commits past the `v<version>` tag, the git commit and its date, and "local changes" when the clone has uncommitted edits to tracked files. The server reads them once at startup, so after pulling an update the footer changes only when the service restarts. Hovering it gives the full details, and `/api/version` returns them as JSON. A pull request that adds a feature raises the minor version in `package.json` and `package-lock.json`, and one that only fixes raises the patch version; after the merge, the merge commit gets the matching `v<version>` tag.
 
@@ -250,7 +272,7 @@ The server is Node running TypeScript directly through type stripping, so the co
 | `src/transcript/branches.ts`         | Hides cancelled and rewound messages by following the active parent chain                                                  |
 | `src/transcript/sessions.ts`         | Lists live and archived sessions with titles and working folders                                                           |
 | `src/transcript/open.ts`             | Reads `~/.claude/sessions` to mark sessions open in a terminal                                                             |
-| `src/render/markdown.ts`             | Markdown to HTML, code blocks, Mermaid diagrams, link rewriting                                                            |
+| `src/render/markdown.ts`             | Markdown to HTML, code blocks, word-diff blocks, Mermaid diagrams, link rewriting                                          |
 | `src/render/plain.ts`                | "Output" entries and compaction dividers shown as plain text                                                               |
 | `src/chat/launch.ts`                 | Login shell environment, the server's own environment without Claude variables, and the wrapped process launch             |
 | `src/chat/host.ts`                   | Headless chat (`HEADLESS_CHAT=1`): messages, streamed draft, permission requests, leave                                    |
@@ -272,12 +294,14 @@ The server is Node running TypeScript directly through type stripping, so the co
 | `src/app.ts`                         | HTTP routes                                                                                                                |
 | `public/`                            | Browser page, plain JavaScript and CSS with no build step                                                                  |
 | `public/prompt.js`                   | Markdown editors: the message box and the note box                                                                         |
-| `public/annotate.js`                 | The notes view: click steps and their preview, notes per reply, the message they make, the Rendered and Markdown switch    |
+| `public/annotate.js`                 | The notes view: click steps and their preview, notes and edits per reply, the message they make, mode and look switches    |
+| `public/edits.js`                    | Your edits to a reply as Claude reads them: word-diff marks, each change in its sentence, your own words apart             |
 | `public/layout.js`                   | The sidebar: width, folded strip, hidden, and the room the terminal panel makes                                            |
 | `public/keys.js`                     | Shortcut hints for the platform: ⌘ on a Mac, Ctrl elsewhere                                                                |
 | `public/preview.js`                  | Rendered view of the reply over the same Markdown text                                                                     |
 | `public/terminal.js`                 | The terminal panel: xterm.js fed by the output stream, typing sent back                                                    |
 | `web/codemirror.js`                  | CodeMirror modules both editors use, bundled by `npm run build`                                                            |
+| `web/diff.js`                        | jsdiff, which edits.js uses, bundled by `npm run build`                                                                    |
 | `web/xterm.js`, `web/xterm.css`      | xterm.js and its stylesheet, bundled by `npm run build`                                                                    |
 | `native/disclaim.c`                  | macOS helper that starts Claude so it answers for its own privacy permissions, not `node`                                  |
 | `native/build.sh`                    | Builds the helper on macOS when the Xcode command line tools are there; skipped elsewhere                                  |

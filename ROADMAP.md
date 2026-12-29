@@ -6,11 +6,6 @@ A test with a throwaway session in a detached tmux session checked the paste rou
 
 A second test checked the editor route the same way, with Claude Code 2.1.332. Six-line messages, a message after a draft typed in the pane, a message sent while a tool call ran, and `/exit` all arrived as typed text, with no `<pasted_content>` tags; the message sent during the tool call was queued and delivered as Claude Code does for typed messages. Ctrl|Cmd+G with no message waiting opened the user's own editor, and a session started without the helper still got the paste.
 
-## Notes
-
-- Currently Editor kind of competes with message box. My original idea was that the editor would merge with message box as one entity if I choose so. 
-- Edits to a reply. An edit mode where typing changes the reply. Notes follow the edits, and each edit goes out as a small `diff` block with Claude's original wording on the minus side. Typing directly in the rendered view comes last.
-
 ## Message box
 
 - Ability to resize the message box. A drag handle on its top edge sets its height, kept in the browser; a double click or arrow down button restores the default. Later it should resize any way you want, which depends on the decisions about its editor.

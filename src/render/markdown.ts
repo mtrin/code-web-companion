@@ -67,14 +67,23 @@ export function createRenderer(options: RendererOptions): (entry: Entry, seq: nu
     }
   }
 
+  // Your edits to a reply, as the page sends them: [-Claude's words-] struck out, {+yours+} added. The marks stay in the
+  // text, hidden, so the copy button copies what Claude got.
+  const wordDiff = (code: string) =>
+    escape(code).replace(/\[-([\s\S]*?)-\]|\{\+([\s\S]*?)\+\}/g, (_match, gone?: string, added?: string) =>
+      gone !== undefined
+        ? `<del><span class="wd-mark">[-</span>${gone}<span class="wd-mark">-]</span></del>`
+        : `<ins><span class="wd-mark">{+</span>${added ?? ''}<span class="wd-mark">+}</span></ins>`,
+    )
+
   const codeBlock = (content: string, info: string, problem?: string) => {
     const lang = info.trim().split(/\s+/)[0] ?? ''
     const known = Boolean(lang && hljs.getLanguage(lang))
     const code = content.replace(/\n$/, '')
-    const body = known ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value : escape(code)
+    const body = lang === 'word-diff' ? wordDiff(code) : known ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value : escape(code)
     const label = problem ? `${lang}: ${problem}` : lang
     const caption = lang ? `<figcaption${problem ? ` title="${escape(label)}"` : ''}>${escape(label)}</figcaption>` : ''
-    const langClass = known ? ` language-${escape(lang)}` : ''
+    const langClass = known || lang === 'word-diff' ? ` language-${escape(lang)}` : ''
     return `<figure class="code${problem ? ' failed' : ''}">${caption}<button class="copy" type="button" title="Copy" aria-label="Copy code">${COPY_ICON}</button><pre><code class="hljs${langClass}">${body}</code></pre></figure>\n`
   }
 

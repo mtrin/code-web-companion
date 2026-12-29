@@ -1077,6 +1077,29 @@ figure.code .hljs {
   font: 13.5px/1.6 var(--mono);
 }
 
+/* Edits to a reply: whole sentences, so the lines wrap; Claude's words struck out in red, yours in green. */
+figure.code pre:has(> code.language-word-diff) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+code.language-word-diff del {
+  color: #f0a0a0;
+  background: rgb(200 60 60 / 22%);
+  text-decoration: line-through;
+  text-decoration-color: rgb(240 160 160 / 70%);
+}
+
+code.language-word-diff ins {
+  color: #b5e8a8;
+  background: rgb(70 160 70 / 24%);
+  text-decoration: none;
+}
+
+code.language-word-diff .wd-mark {
+  display: none;
+}
+
 figure.code.mermaid .diagram {
   --mermaid-background: var(--code-bg);
   padding: 28px 22px 18px;
@@ -1160,6 +1183,84 @@ button.copy.done::after {
   margin: 0 auto;
   padding: 10px 32px 14px;
   background: linear-gradient(to bottom, rgb(31 31 31 / 0%), var(--bg) 18px);
+}
+
+/* Inside the notes view: part of the view, under its notes, and no longer pinned to the bottom of the screen. */
+#dock.in-notes {
+  position: static;
+  max-width: none;
+  margin: 12px 0 0;
+  padding: 0;
+  background: none;
+}
+
+/* There the message box drops its frame and takes the notes view's type, Rendered or Markdown, so your message reads as
+   the end of the same page: under a thin rule, at the reply's width. */
+#dock.in-notes #compose {
+  padding: 10px 0 0;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--an-border);
+  border-radius: 0;
+}
+
+#dock.in-notes #message {
+  --message-size: 13.5px;
+}
+
+.annotator:has(.an-editor .cm-rendered) #dock.in-notes #message {
+  --message-size: 15px;
+}
+
+#dock.in-notes #message .cm-editor {
+  max-height: none;
+  color: #a8a8a8;
+  font-size: var(--message-size);
+}
+
+#dock.in-notes #message .cm-scroller {
+  font-family: var(--an-mono);
+  line-height: 1.7;
+}
+
+.annotator:has(.an-editor .cm-rendered) #dock.in-notes #message .cm-editor {
+  color: var(--an-text);
+}
+
+.annotator:has(.an-editor .cm-rendered) #dock.in-notes #message .cm-scroller {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  line-height: 1.65;
+}
+
+/* In Edit your message is the text after the reply, in the same editor, so the box itself goes. */
+.annotator.editing #dock.in-notes #message {
+  display: none;
+}
+
+#dock.in-notes #message .cm-content,
+#dock.in-notes #message .cm-line {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+#dock.in-notes #message .cm-placeholder {
+  font-size: 0;
+}
+
+#dock.in-notes #message .cm-placeholder::after {
+  content: "Your message…";
+  font-size: var(--message-size);
+}
+
+#dock.arrived #compose {
+  animation: dock-arrive 0.2s ease-out;
+}
+
+@keyframes dock-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 #compose {

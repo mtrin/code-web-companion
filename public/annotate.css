@@ -138,6 +138,36 @@
   border-radius: 0 5px 5px 0;
 }
 
+/* Edit's own controls, shown only in Edit: the Diff switch and the clear button, joined as one pair of icons. */
+.an-edit-tools {
+  display: none;
+}
+
+.annotator.editing .an-edit-tools {
+  display: inline-flex;
+}
+
+.annotator .an-edit-tools button.an-icon {
+  color: var(--an-muted);
+  border-radius: 0;
+}
+
+.annotator .an-edit-tools button.an-icon:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.annotator .an-edit-tools button.an-icon:last-child {
+  margin-left: -1px;
+  border-radius: 0 5px 5px 0;
+}
+
+.annotator .an-edit-tools button.an-icon[aria-pressed="true"] {
+  position: relative;
+  background: #26303c;
+  color: #e8e8e8;
+  border-color: #3b74ad;
+}
+
 .annotator .an-look button[aria-pressed="true"] {
   position: relative;
   background: #26303c;
