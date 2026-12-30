@@ -1219,7 +1219,7 @@ function paintChip() {
 
 function paintExpand() {
   els.expand.innerHTML = expanded ? COLLAPSE_ICON : EXPAND_ICON
-  els.expand.title = expanded ? `Back to reading. ${hint('Mod+G')} or Esc` : `Take notes on the reply in view, where it stands. ${hint('Mod+G')}`
+  els.expand.title = expanded ? `Back to reading. ${hint('Mod+G')}` : `Take notes on the reply in view, where it stands. ${hint('Mod+G')}`
   els.expand.setAttribute('aria-pressed', String(expanded))
 }
 
@@ -1567,7 +1567,18 @@ document.addEventListener('click', async (event) => {
   flash(button)
 })
 
-els.stop.addEventListener('click', () => current && api(`/api/sessions/${current.id}/chat/interrupt`))
+// Stopped before it replies, Claude hands your prompt back: the server takes it off the page and it returns to the
+// message box, ahead of anything you typed since.
+els.stop.addEventListener('click', async () => {
+  if (!current) return
+  const session = current
+  const { ok, data } = await api(`/api/sessions/${session.id}/chat/interrupt`)
+  if (!ok) return data.error && toast(data.error)
+  if (current !== session || !data.restored) return
+  const typed = prompt.text().trim()
+  prompt.view.dispatch({ changes: { from: 0, to: prompt.view.state.doc.length, insert: [data.restored.trim(), typed].filter(Boolean).join('\n\n') } })
+  focusPrompt()
+})
 els.leave.innerHTML = LEAVE_ICON
 els.leave.addEventListener('click', () => current && leave(current.id, current.chat, els.leave))
 els.sendOrbit.addEventListener('mouseleave', () => disarm(els.leave))
@@ -1601,7 +1612,12 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault()
     return annotator.toggleLook()
   }
-  if (event.key === 'Escape' && expanded && !event.defaultPrevented) collapse()
+  // Esc stops Claude, as in the terminal. Keys that close something first (a note box, a selection, a rename) never
+  // get here, and the terminal panel keeps its keys to itself.
+  if (event.key === 'Escape' && !event.defaultPrevented && current && !els.stop.hidden) {
+    event.preventDefault()
+    els.stop.click()
+  }
 })
 paintExpand()
 

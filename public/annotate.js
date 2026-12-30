@@ -441,7 +441,7 @@ export function createAnnotator(host) {
         <button type="button" data-look="source" title="Show the reply as Markdown text. ${hint('Mod+M')} switches">Markdown</button>
       </span>
       <button type="button" data-act="copy" title="Copy your message and these notes as one Markdown message">Copy</button>
-      <button type="button" class="an-icon" data-act="collapse" title="Back to reading. ${hint('Mod+G')} or Esc">${COLLAPSE_ICON}</button>
+      <button type="button" class="an-icon" data-act="collapse" title="Back to reading. ${hint('Mod+G')}">${COLLAPSE_ICON}</button>
     </header>
     <div class="an-editor"></div>
     <ol class="an-notes" hidden></ol>`,
@@ -1006,6 +1006,8 @@ export function createAnnotator(host) {
     if (!view || !reply) return () => 0
     const ids = reply.key.split(' ')
     const spots = textShown().map((spot) => ({ ...spot, id: ids[Math.max(0, (reply.starts ?? [0]).findLastIndex((start) => start <= spot.pos))] }))
+    // Closing the notes view ends Edit, so the next Ctrl+G opens in Annotate. The edits themselves stay.
+    setMode(false)
     return (bodyOf) => {
       for (const spot of spots) {
         const body = bodyOf(spot.id)

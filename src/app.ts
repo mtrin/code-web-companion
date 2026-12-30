@@ -279,9 +279,20 @@ export async function createApp(config: Config): Promise<Viewer> {
     }
   })
 
+  // Stopped before it replies, Claude Code puts your prompt back in its input box and writes nothing more. The page
+  // follows: the prompt leaves the page and comes back to the message box, and Claude's box is emptied so the next
+  // message does not land on top of it.
   app.post('/api/sessions/:id/chat/interrupt', async (c) => {
     try {
-      return c.json(await chats.interrupt(c.req.param('id')))
+      const { id, meta } = await sessionFor(c)
+      const { status, stopped } = await chats.interrupt(id)
+      const follower = stopped && meta ? pool.acquire(meta.path) : null
+      const last = follower ? await follower.lastPrompt() : null
+      if (!follower || !last) return c.json(status)
+      await chats.clearInput(id)
+      follower.withdraw(last.record)
+      logEvent('chat', id, 'stopped before a reply: prompt handed back to the message box')
+      return c.json({ ...status, restored: last.text })
     } catch (error) {
       return refuse(c, 'stop', error)
     }

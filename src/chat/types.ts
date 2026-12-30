@@ -50,7 +50,10 @@ export interface ChatLink {
   status(): ChatStatus
   start(): Promise<void>
   send(text: string): Promise<void>
-  interrupt(): Promise<void>
+  // True when it stopped a turn running in a terminal, so the caller can check whether Claude handed the prompt back.
+  interrupt(): Promise<boolean | void>
+  // Empties Claude Code's input box in its terminal.
+  clearInput?(): Promise<void>
   respond(id: string, decision: Decision): boolean
   // Disconnects the page; the idle sweep and shutdown use it.
   leave(): void

@@ -284,9 +284,13 @@ export class ChatRegistry {
     return link.status()
   }
 
-  async interrupt(id: string): Promise<ChatStatus> {
-    await this.require(id).interrupt()
-    return this.status(id)
+  async interrupt(id: string): Promise<{ status: ChatStatus; stopped: boolean }> {
+    const stopped = (await this.require(id).interrupt()) === true
+    return { status: this.status(id), stopped }
+  }
+
+  async clearInput(id: string): Promise<void> {
+    await this.require(id).clearInput?.()
   }
 
   respond(id: string, askId: string, decision: Decision): boolean {

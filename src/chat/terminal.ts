@@ -24,6 +24,8 @@ const ENTER_DELAY_MS = 200
 const EDITOR_POLL_MS = 50
 const EDITOR_TIMEOUT_MS = 5000
 const EXIT_TIMEOUT_MS = 10_000
+const STOP_POLL_MS = 200
+const STOP_TIMEOUT_MS = 5000
 const UNREADABLE_POLLS = 3
 const BUFFER = 'code-web-companion'
 const PAGE_EDITOR = path.join(import.meta.dirname, 'page-editor.sh')
@@ -141,11 +143,23 @@ export class TerminalLink implements ChatLink {
     if (this.state === 'idle') await this.exit()
   }
 
-  async interrupt(): Promise<void> {
+  // Esc in Claude's pane, then waits for the turn to end, so the transcript shows how it ended.
+  async interrupt(): Promise<boolean> {
     await this.refresh()
-    if (this.state !== 'working') return
+    if (this.state !== 'working') return false
     await this.verifyPane()
     await this.tmux(['send-keys', '-t', this.options.pane, 'Escape'])
+    for (const until = Date.now() + STOP_TIMEOUT_MS; this.state === 'working' && !this.closed && Date.now() < until; ) {
+      await sleep(STOP_POLL_MS)
+      await this.refresh()
+    }
+    return this.state !== 'working'
+  }
+
+  // Ctrl+C empties Claude's input box. On an empty box it only shows a hint, and a second press would be needed to exit.
+  async clearInput(): Promise<void> {
+    await this.verifyPane()
+    await this.tmux(['send-keys', '-t', this.options.pane, 'C-c'])
   }
 
   respond(_id: string, _decision: Decision): boolean {

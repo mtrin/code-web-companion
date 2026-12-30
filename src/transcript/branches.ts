@@ -15,6 +15,11 @@ export class Branches {
     if (isTurnRecord(record)) this.leaf = record.uuid
   }
 
+  // The newest turn record: where the conversation stands.
+  get leafId(): string | undefined {
+    return this.leaf
+  }
+
   clear(): void {
     this.parents.clear()
     this.answers.clear()

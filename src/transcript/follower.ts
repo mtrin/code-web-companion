@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { Branches } from './branches.ts'
-import { compactedTokens, contextTokens, createEntryReader, parseLine, smallerGap } from './parse.ts'
+import { compactedTokens, contextTokens, createEntryReader, isHumanPrompt, parseLine, smallerGap } from './parse.ts'
 import { readLines } from './reader.ts'
 import type { Context, Entry, RenderedEntry } from './types.ts'
 
@@ -16,6 +16,7 @@ interface Item {
 }
 
 const IDLE_DISPOSE_MS = 120_000
+const SETTLE_POLL_MS = 20
 
 export class Follower {
   private items: Item[] = []
@@ -25,6 +26,10 @@ export class Follower {
   private compacted = 0
   private context: Context = { tokens: 0, estimated: false }
   private readonly branches = new Branches()
+  // Prompts you typed, as opposed to tool results, interrupt markers and other user records.
+  private readonly typed = new Set<string>()
+  // Prompts taken off the page because Claude Code handed them back to its input box. Kept by the pool, per file.
+  private readonly withdrawn: Set<string>
   private read = createEntryReader()
   private offset = 0
   private seq = 0
@@ -38,8 +43,9 @@ export class Follower {
   private readonly pollMs: number
   private readonly onIdle: () => void
 
-  constructor(path: string, render: Render, pollMs: number, onIdle: () => void) {
+  constructor(path: string, render: Render, pollMs: number, onIdle: () => void, withdrawn = new Set<string>()) {
     this.path = path
+    this.withdrawn = withdrawn
     this.render = render
     this.pollMs = pollMs
     this.onIdle = onIdle
@@ -76,6 +82,31 @@ export class Follower {
     this.listeners.clear()
   }
 
+  // The prompt the conversation ends on, when it is one you typed: what Claude Code puts back in its input box when it is
+  // stopped before it replies. It writes nothing more then, so the prompt is still the newest turn in the file.
+  async lastPrompt(): Promise<{ record: string; text: string } | null> {
+    await this.ready
+    while (this.busy) await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS))
+    await this.tick()
+    const leaf = this.branches.leafId
+    if (!leaf || !this.typed.has(leaf) || this.withdrawn.has(leaf)) return null
+    const item = this.items.findLast((each) => each.record === leaf && each.entry.kind === 'prompt')
+    return item ? { record: leaf, text: item.entry.markdown } : null
+  }
+
+  // Takes a prompt off the page. Once you send the next one, the transcript itself leaves it on a dead branch.
+  withdraw(record: string): void {
+    this.withdrawn.add(record)
+    const before = this.shown
+    this.shown = this.visible()
+    for (const event of changes(before, this.shown)) for (const listener of this.listeners) listener(event)
+  }
+
+  private visible(): RenderedEntry[] {
+    const live = this.branches.live()
+    return this.items.filter((item) => live(item.record) && !this.withdrawn.has(item.record)).map((item) => item.entry)
+  }
+
   private async tick(): Promise<void> {
     if (this.busy) return
     this.busy = true
@@ -99,6 +130,7 @@ export class Follower {
       this.overhead = 0
       this.compacted = 0
       this.branches.clear()
+      this.typed.clear()
       this.read = createEntryReader()
     }
     if (size === this.offset && !truncated) return []
@@ -107,6 +139,7 @@ export class Follower {
       const record = parseLine(line)
       if (!record) return
       this.branches.add(record)
+      if (record.uuid && isHumanPrompt(record)) this.typed.add(record.uuid)
       for (const entry of this.read(record)) read.push({ record: record.uuid ?? '', entry, seq: this.seq++ })
       const compacted = compactedTokens(record)
       if (compacted) {
@@ -125,7 +158,7 @@ export class Follower {
     for (const item of rendered) this.items.push(item)
     const before = this.shown
     const live = this.branches.live()
-    this.shown = this.items.filter((item) => live(item.record)).map((item) => item.entry)
+    this.shown = this.visible()
     const events: FollowerEvent[] = truncated ? [{ type: 'reset', entries: this.shown.slice() }] : changes(before, this.shown)
     const latest = this.usage.findLast((item) => live(item.record))
     const context = { tokens: latest?.tokens ?? 0, estimated: latest?.estimated ?? false }
@@ -154,6 +187,7 @@ export class FollowerPool {
   private readonly followers = new Map<string, Follower>()
   private readonly render: Render
   private readonly pollMs: number
+  private readonly withdrawn = new Map<string, Set<string>>()
 
   constructor(render: Render, pollMs: number) {
     this.render = render
@@ -163,10 +197,17 @@ export class FollowerPool {
   acquire(path: string): Follower {
     const existing = this.followers.get(path)
     if (existing) return existing
-    const follower = new Follower(path, this.render, this.pollMs, () => {
-      follower.dispose()
-      this.followers.delete(path)
-    })
+    if (!this.withdrawn.has(path)) this.withdrawn.set(path, new Set())
+    const follower = new Follower(
+      path,
+      this.render,
+      this.pollMs,
+      () => {
+        follower.dispose()
+        this.followers.delete(path)
+      },
+      this.withdrawn.get(path),
+    )
     this.followers.set(path, follower)
     return follower
   }
