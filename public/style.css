@@ -1003,6 +1003,21 @@ pre.for-claude-text {
   font: 13.5px/1.5 var(--mono);
 }
 
+#entries:not(:has(> .annotator)) .body :not(pre, a) > code {
+  /* The copy buttons' two squares, filled dark so nothing shows through, with light lines and a dark outline so the
+     icon shows on any background; the system copy cursor is the fallback. */
+  cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='12' height='12' rx='2' fill='%23222' stroke='%23111' stroke-width='4'/%3E%3Crect x='4' y='4' width='12' height='12' rx='2' fill='none' stroke='%23eee' stroke-width='1.8'/%3E%3Crect x='8' y='8' width='12' height='12' rx='2' fill='%23222' stroke='%23111' stroke-width='4'/%3E%3Crect x='8' y='8' width='12' height='12' rx='2' fill='none' stroke='%23eee' stroke-width='1.8'/%3E%3C/svg%3E")
+      10 10,
+    copy;
+  transition: background 0.4s;
+}
+
+#entries .body :not(pre, a) > code.copied {
+  background: #3d3d3d;
+  transition: none;
+}
+
 .body blockquote {
   margin: 1em 0;
   padding: 0 1em;

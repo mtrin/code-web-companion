@@ -1545,6 +1545,15 @@ document.addEventListener('click', async (event) => {
   if (header) return toggleRoll(header.parentElement)
   const preview = event.target.closest('.entry.rolled > .body')
   if (preview && !event.target.closest('a, button') && !getSelection().toString()) return toggleRoll(preview.parentElement)
+  // A click anywhere on inline code in the reading view copies it. Not in a link, and not when the click ends a selection.
+  const inline = !expanded && event.target.closest('#entries .body :not(pre, a) > code')
+  if (inline && !getSelection().toString()) {
+    await copyText(inline.textContent)
+    inline.classList.remove('copied')
+    void inline.offsetWidth
+    inline.classList.add('copied')
+    return setTimeout(() => inline.classList.remove('copied'), 1200)
+  }
   const reply = expanded && event.target.closest('#entries > article.reply > .body')
   if (reply && !event.target.closest('a, button, summary') && !getSelection().toString()) {
     if (annotator.blocked()) return
