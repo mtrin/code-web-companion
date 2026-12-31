@@ -405,7 +405,7 @@
 
 .an-notes li {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr auto;
   gap: 1px 8px;
   padding: 5px 6px;
   border-radius: 5px;
@@ -434,6 +434,33 @@
   font: 12.5px/1.6 var(--an-mono);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Faint until the pointer is on its note, so a list of notes does not read as a list of X's. */
+.an-notes .x {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: #8a8a8a;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.an-notes li:hover .x {
+  opacity: 1;
+}
+
+.annotator .an-notes .x:hover {
+  color: #e8e8e8;
+  background: #333;
 }
 
 .an-notes .t {

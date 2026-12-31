@@ -54,6 +54,9 @@ const DIFF_ICON =
 const CLEAR_ICON =
   '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9.5 2.5l4 4-6.5 6.5H4.5l-2-2zM6 6l4 4M7 13h6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
+const REMOVE_ICON =
+  '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
+
 export const COLLAPSE_ICON =
   '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9.5 2.5v4h4M6.5 13.5v-4h-4M9.5 6.5l4.5-4.5M6.5 9.5L2 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
@@ -797,6 +800,13 @@ export function createAnnotator(host) {
     view.focus()
   }
 
+  // The X on a note in the list removes it without opening it. A note box open on that note closes with it.
+  function dropNote(id) {
+    const open = view?.state.field(targetField)?.id === id
+    if (open) noteEditor.set('')
+    view.dispatch({ effects: [setNotes.of(notes().filter((note) => note.id !== id)), ...(open ? [setTarget.of(null)] : [])] })
+  }
+
   function cancel() {
     if (!view?.state.field(targetField)) return false
     noteEditor.set('')
@@ -1116,10 +1126,16 @@ export function createAnnotator(host) {
         item.dataset.note = note.id
         item.title = 'Edit this note'
         const quote = view.state.sliceDoc(note.from, note.to).replace(/\s+/g, ' ')
-        item.append(element('span', 'n'), element('span', 'q'), element('span', 't'))
+        const remove = element('button', 'x')
+        remove.type = 'button'
+        remove.dataset.remove = note.id
+        remove.title = 'Remove this note'
+        remove.setAttribute('aria-label', 'Remove this note')
+        remove.innerHTML = REMOVE_ICON
+        item.append(element('span', 'n'), element('span', 'q'), remove, element('span', 't'))
         item.children[0].textContent = String(base + index + 1)
         item.children[1].textContent = quote
-        item.children[2].textContent = note.text
+        item.children[3].textContent = note.text
         return item
       }),
     )
@@ -1262,6 +1278,8 @@ export function createAnnotator(host) {
       if (link?.url === url && link.label === label) setTimeout(() => host.openLink(link))
       return
     }
+    const drop = event.target.closest('.an-notes [data-remove]')
+    if (drop) return dropNote(drop.dataset.remove)
     const note = event.target.closest('.cm-badge, .an-notes li')
     if (note) return edit(note.dataset.note)
     const choice = event.target.closest('button[data-look]')
