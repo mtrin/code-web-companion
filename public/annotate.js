@@ -32,8 +32,6 @@ const DRAG_PX = 4
 const HOLD_MS = 400
 const ARM_MS = 4000
 const SETTLE_MS = 600
-// Space kept under the notes view's footer when the cursor scrolls into view.
-const MARGIN_BELOW = 12
 const STORE = 'code-web-companion:notes:'
 const LOOK_STORE = 'code-web-companion:look'
 const CODE = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock'])
@@ -569,12 +567,6 @@ export function createAnnotator(host) {
       },
     }),
     EditorView.updateListener.of(onUpdate),
-    // Keeping the cursor in view also keeps in view what sits below the text, the note list and Send, and clears the
-    // bar at the top, so a paste at the end leaves Send on screen.
-    EditorView.scrollMargins.of((view) => {
-      const lastLine = view.contentDOM.getBoundingClientRect().bottom - parseFloat(getComputedStyle(view.contentDOM).paddingBottom)
-      return { top: parts.bar.offsetHeight, bottom: Math.max(0, panel.getBoundingClientRect().bottom + MARGIN_BELOW - lastLine) }
-    }),
     targetField,
     previewField,
     THEME,
