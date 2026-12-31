@@ -10,14 +10,21 @@ export function createToken(): string {
   return randomBytes(24).toString('base64url')
 }
 
-export function localOnly(token: string): MiddlewareHandler {
+export type Refused = 'host' | 'origin' | 'token'
+
+// A refusal names its reason, so a page whose token is from before a restart can fetch the new one and try again.
+export function localOnly(token: string, onRefused: (reason: Refused, method: string, path: string) => void = () => {}): MiddlewareHandler {
   return async (c, next) => {
+    const refuse = (reason: Refused, error: string) => {
+      onRefused(reason, c.req.method, c.req.path)
+      return c.json({ error, refused: reason }, 403)
+    }
     const host = c.req.header('host') ?? ''
-    if (!LOCAL_HOSTS.has(hostname(host))) return c.text('forbidden host', 403)
+    if (!LOCAL_HOSTS.has(hostname(host))) return refuse('host', 'forbidden host')
     if (!SAFE_METHODS.has(c.req.method)) {
       const origin = c.req.header('origin')
-      if (!origin || origin !== `http://${host}`) return c.text('forbidden origin', 403)
-      if (c.req.header(TOKEN_HEADER) !== token) return c.text('missing token', 403)
+      if (!origin || origin !== `http://${host}`) return refuse('origin', 'forbidden origin')
+      if (c.req.header(TOKEN_HEADER) !== token) return refuse('token', 'This page is from before the companion restarted. Reload it.')
     }
     await next()
   }

@@ -31,6 +31,7 @@ const PAGE_LOG_AREA = /^[a-z]{1,16}$/
 const PAGE_LOG_ID = /^[\w.:-]{1,64}$/
 const PAGE_LOG_CHARS = 300
 const PAGE_LOG_PER_MINUTE = 60
+const REFUSED_LOG_PER_MINUTE = 30
 const MAX_FOLDERS = 30
 const TRANSCRIPT_WAIT_MS = 15_000
 const TRANSCRIPT_POLL_MS = 300
@@ -100,7 +101,8 @@ export async function createApp(config: Config): Promise<Viewer> {
   }
 
   const app = new Hono()
-  app.use('*', localOnly(token))
+  const refusedLog = rateLimit(REFUSED_LOG_PER_MINUTE, 60_000)
+  app.use('*', localOnly(token, (reason, method, path) => refusedLog() && logEvent('request', '', `refused ${method} ${path}: ${reason}`)))
 
   app.get('/healthz', (c) => c.text('ok'))
   app.get('/api/token', (c) => c.json({ token }))
@@ -256,6 +258,7 @@ export async function createApp(config: Config): Promise<Viewer> {
     if (!meta) return c.json({ error: 'unknown session' }, 404)
     if (meta.archivedAt) return c.json({ error: 'Unarchive this session before chatting in it.' }, 409)
     if (!meta.cwd) return c.json({ error: 'This session has no working folder to resume in.' }, 409)
+    logEvent('chat', id, 'join asked from the page')
     void chats.join(id, meta.cwd)
     return c.json(chats.status(id))
   })
@@ -273,7 +276,9 @@ export async function createApp(config: Config): Promise<Viewer> {
     const text = typeof body.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > MAX_MESSAGE_CHARS) return c.json({ error: 'empty or oversized message' }, 400)
     try {
-      return c.json(await chats.send(c.req.param('id'), text))
+      const status = await chats.send(c.req.param('id'), text)
+      logEvent('chat', c.req.param('id'), `message sent from the page: ${text.length} characters`)
+      return c.json(status)
     } catch (error) {
       return refuse(c, 'send', error)
     }

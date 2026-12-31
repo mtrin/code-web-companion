@@ -57,6 +57,8 @@ const els = {
 }
 
 const REFRESH_MS = 10_000
+// A tab hidden this long logs when you come back to it, and checks its token.
+const AWAY_MS = 10 * 60_000
 const STICK_PX = 160
 const ROLLABLE_ROWS = 24
 const OLDER_MARGIN_PX = 600
@@ -190,13 +192,43 @@ function setTerminal(open) {
   }
 }
 
+// The companion makes a new token each time it starts, so a page from before a restart is refused once, takes the new
+// token and tries again.
+async function post(path, body, extra = {}) {
+  const send = () =>
+    fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-viewer-token': token },
+      body: JSON.stringify(body ?? {}),
+      ...extra,
+    })
+  const response = await send()
+  if (response.status !== 403 || (await response.clone().json().catch(() => ({}))).refused !== 'token') return response
+  await refreshToken(`${path} was refused`)
+  return send()
+}
+
+async function refreshToken(why) {
+  const fresh = (await (await fetch('/api/token')).json()).token
+  if (!fresh || fresh === token) return
+  token = fresh
+  report('tab', `took the companion's new token: ${why}`)
+}
+
+// A failed request always says why, in a toast where the caller shows errors, and in the log.
 async function api(path, body) {
-  const response = await fetch(path, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-viewer-token': token },
-    body: JSON.stringify(body ?? {}),
-  })
+  let response
+  try {
+    response = await post(path, body)
+  } catch (error) {
+    report('request', `${path} got no answer: ${error.message}`)
+    return { ok: false, data: { error: 'The companion did not answer. Is it running?' } }
+  }
   const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    data.error ??= `${path} failed with status ${response.status}`
+    report('request', `${path} failed with status ${response.status}: ${data.error}`)
+  }
   return { ok: response.ok, data }
 }
 
@@ -529,7 +561,11 @@ function open(id) {
   source.addEventListener('chat', (event) => showChat(JSON.parse(event.data)))
   source.onopen = () => {
     els.status.textContent = 'live'
-    if (session.lost) report('session', 'live again after a lost connection', session.id)
+    if (session.lost) {
+      report('session', 'live again after a lost connection', session.id)
+      // A lost connection is often a restart, and a restart means a new token.
+      void refreshToken('the live connection came back').catch(() => undefined)
+    }
     session.lost = false
   }
   source.onerror = () => {
@@ -703,12 +739,7 @@ function prepend(entries) {
 
 function report(area, message, id = current?.id ?? '') {
   if (!token) return
-  void fetch('/api/log', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-viewer-token': token },
-    body: JSON.stringify({ area, id, message }),
-    keepalive: true,
-  }).catch(() => undefined)
+  void post('/api/log', { area, id, message }, { keepalive: true }).catch(() => undefined)
 }
 
 async function ensureMarkdown(articles) {
@@ -1707,7 +1738,18 @@ els.title.addEventListener('dblclick', () => {
 })
 window.addEventListener('hashchange', () => open(selectedId()))
 
+let hiddenAt = document.hidden ? Date.now() : 0
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return void (hiddenAt = Date.now())
+  const away = hiddenAt ? Date.now() - hiddenAt : 0
+  hiddenAt = 0
+  if (away < AWAY_MS) return
+  report('tab', `back after ${Math.round(away / 60_000)} min away`)
+  void refreshToken('back after a while').catch(() => undefined)
+})
+
 token = (await (await fetch('/api/token')).json()).token
+report('tab', 'loaded', '')
 void showVersion()
 await loadSessions()
 open(selectedId())
