@@ -24,7 +24,7 @@
   opacity: 0.7;
 }
 
-.annotator.empty .an-editor {
+.annotator.empty:not(.editing) .an-editor {
   display: none;
 }
 

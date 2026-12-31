@@ -32,6 +32,8 @@ const DRAG_PX = 4
 const HOLD_MS = 400
 const ARM_MS = 4000
 const SETTLE_MS = 600
+// Space kept under the notes view's footer when the cursor scrolls into view.
+const MARGIN_BELOW = 12
 const STORE = 'code-web-companion:notes:'
 const LOOK_STORE = 'code-web-companion:look'
 const CODE = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock'])
@@ -567,6 +569,12 @@ export function createAnnotator(host) {
       },
     }),
     EditorView.updateListener.of(onUpdate),
+    // Keeping the cursor in view also keeps in view what sits below the text, the note list and Send, and clears the
+    // bar at the top, so a paste at the end leaves Send on screen.
+    EditorView.scrollMargins.of((view) => {
+      const lastLine = view.contentDOM.getBoundingClientRect().bottom - parseFloat(getComputedStyle(view.contentDOM).paddingBottom)
+      return { top: parts.bar.offsetHeight, bottom: Math.max(0, panel.getBoundingClientRect().bottom + MARGIN_BELOW - lastLine) }
+    }),
     targetField,
     previewField,
     THEME,
@@ -622,6 +630,7 @@ export function createAnnotator(host) {
     if (update.heightChanged) settle()
     if (update.docChanged && reply) {
       reply.starts = reply.starts?.map((start) => update.changes.mapPos(start, 1))
+      if (editing && !reply.text) host.setPrompt(update.state.doc.toString())
       message = null
       persist()
       paintStatus()
@@ -1038,15 +1047,19 @@ export function createAnnotator(host) {
   }
 
   // Switching to Edit takes what you had typed in the message box into the reply, after Claude's text, because in Edit
-  // the text after the reply is your message and the box is hidden.
+  // the text after the reply is your message and the box is hidden. With no reply yet, Edit is a blank page that stands
+  // for the box: it opens with what the box holds and writes back to it, so Send and the saved draft see one message.
   function setMode(next) {
     if (next !== editing) {
       editing = next
       panel.classList.toggle('editing', editing)
       if (view) {
         view.dispatch({ effects: [mode.reconfigure(modeFor()), setTarget.of(null), setPreview.of(null)] })
-        const words = editing ? host.takePrompt().trim() : ''
-        if (words) {
+        const words = editing && reply?.text ? host.takePrompt().trim() : ''
+        if (reply && !reply.text) {
+          const page = editing ? host.promptText() : ''
+          view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: page }, selection: EditorSelection.cursor(page.length) })
+        } else if (words) {
           const end = view.state.doc.length
           const gap = view.state.doc.toString().endsWith('\n\n') ? '' : view.state.doc.toString().endsWith('\n') ? '\n' : '\n\n'
           view.dispatch({ changes: { from: end, insert: gap + words }, selection: EditorSelection.cursor(end + gap.length + words.length) })
@@ -1064,10 +1077,12 @@ export function createAnnotator(host) {
       button.setAttribute('aria-pressed', String((button.dataset.mode === 'edit') === editing))
     }
     diffButton.setAttribute('aria-pressed', String(!reply?.whole))
+    // No reply, nothing to diff against.
+    diffButton.disabled = !reply?.text
   }
 
   function toggleDiff() {
-    if (!reply) return
+    if (!reply?.text) return
     reply.whole = !reply.whole
     persist()
     paintMode()
@@ -1123,7 +1138,7 @@ export function createAnnotator(host) {
     const elsewhere = count(session) - here
     const plural = (n) => `${n} note${n === 1 ? '' : 's'}`
     let idle = 'Click for a clause, again for its sentence, paragraph and block. Hold for a word, or drag. Then type a note'
-    if (!reply?.text) idle = 'No reply from Claude yet'
+    if (!reply?.text) idle = editing ? 'No reply from Claude yet, so this page is your message' : 'No reply from Claude yet'
     else if (editing && reply.whole) idle = 'Diff off: this page goes as it stands, as your message'
     else if (editing) {
       idle = isEdited()

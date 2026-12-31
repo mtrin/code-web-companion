@@ -158,6 +158,10 @@ const annotator = createAnnotator({
     if (text) prompt.clear()
     return text
   },
+  promptText: () => prompt.text(),
+  setPrompt: (text) => {
+    if (text !== prompt.text()) prompt.view.dispatch({ changes: { from: 0, to: prompt.view.state.doc.length, insert: text } })
+  },
 })
 const prompt = createPrompt(els.message, { send: sendMessage, changed: saveDraft })
 const terminal = createTerminal(els.terminal, { post: api, report })

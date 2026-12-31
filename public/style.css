@@ -1219,6 +1219,12 @@ button.copy.done::after {
   border-radius: 0;
 }
 
+/* With no reply yet there is no reply to end, so no rule: in Annotate it would stack under the bar's, and in Edit it would
+   pass for a --- you wrote. */
+.annotator.empty #dock.in-notes #compose {
+  border-top: 0;
+}
+
 #dock.in-notes #message {
   --message-size: 13.5px;
 }
