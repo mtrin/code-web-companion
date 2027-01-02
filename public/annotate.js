@@ -32,6 +32,8 @@ const DRAG_PX = 4
 const HOLD_MS = 400
 const ARM_MS = 4000
 const SETTLE_MS = 600
+const PAGE_MIN = 240
+const PAGE_GAP = 16
 const STORE = 'code-web-companion:notes:'
 const LOOK_STORE = 'code-web-companion:look'
 const CODE = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock'])
@@ -1074,7 +1076,22 @@ export function createAnnotator(host) {
     paintMode()
   }
 
+  // The blank page of Edit reaches down to the bottom of the screen, like a page in a word processor, with the bar and
+  // what it needs above in view and the Send row under it.
+  function fillPage() {
+    if (!(editing && reply && !reply.text) || !panel.isConnected) return panel.style.removeProperty('--page-fill')
+    const scroller = host.scroller()
+    const box = scroller.getBoundingClientRect()
+    const page = parts.editor.getBoundingClientRect()
+    const above = Math.min(page.top - box.top + scroller.scrollTop, page.top - panel.getBoundingClientRect().top + PAGE_GAP)
+    const below = scroller.scrollHeight - (page.bottom - box.top + scroller.scrollTop) + PAGE_GAP
+    // Whole pixels, and no change under two: the browser rounds scrollHeight, so exact values chase each other every frame.
+    const fill = Math.max(PAGE_MIN, Math.floor(scroller.clientHeight - above - below))
+    if (Math.abs(fill - (parseFloat(panel.style.getPropertyValue('--page-fill')) || 0)) >= 2) panel.style.setProperty('--page-fill', `${fill}px`)
+  }
+
   function paintMode() {
+    fillPage()
     for (const button of panel.querySelectorAll('[data-mode]')) {
       button.setAttribute('aria-pressed', String((button.dataset.mode === 'edit') === editing))
     }
@@ -1168,6 +1185,8 @@ export function createAnnotator(host) {
     if (!reply || wanted !== replyId) show(wanted)
     else refresh()
     if (!message?.error) message = null
+    // With no reply yet there is nothing to annotate, so the view opens on the blank page of Edit.
+    if (!reply.text) setMode(true)
     render()
     view.requestMeasure()
   }
@@ -1298,6 +1317,11 @@ export function createAnnotator(host) {
 
   paintLook()
   paintMode()
+  // Measured again when the screen or anything under the page changes height, such as a notice in the Send row. The
+  // page's own height does not feed back: the fill leaves it out.
+  const pageSizer = new ResizeObserver(() => fillPage())
+  pageSizer.observe(panel)
+  pageSizer.observe(host.scroller())
 
   return {
     panel,
@@ -1315,6 +1339,10 @@ export function createAnnotator(host) {
     noted: () => (prepare() ? new Set(notedReplies().map(([id]) => id)) : new Set()),
     toggleLook: () => setLook(!rendered),
     shownKey: () => reply?.key ?? '',
-    measure: () => view?.requestMeasure(),
+    measure: () => {
+      view?.requestMeasure()
+      fillPage()
+    },
+    focus: () => Boolean(editing && view && (view.focus(), true)),
   }
 }

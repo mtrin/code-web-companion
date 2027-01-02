@@ -28,6 +28,35 @@
   display: none;
 }
 
+/* With no reply yet, Edit is a blank page: a lighter sheet that fills the screen down to the Send row, with a caret you
+   can find on it. */
+.annotator.empty.editing .an-editor {
+  margin: 8px 0 4px;
+}
+
+.annotator.empty.editing .an-editor .cm-editor {
+  background: #262626;
+  border: 1px solid #363636;
+  border-radius: 6px;
+}
+
+.annotator.empty.editing .an-editor .cm-editor.cm-focused {
+  border-color: #3b74ad;
+  outline: none;
+}
+
+.annotator.empty.editing .an-editor .cm-editor .cm-content,
+.annotator.empty.editing .an-editor .cm-rendered > .cm-scroller > .cm-content {
+  box-sizing: border-box;
+  min-height: var(--page-fill, 240px);
+  padding: 20px 28px;
+  cursor: text;
+}
+
+.annotator.empty.editing .an-editor .cm-cursor {
+  border-left: 2px solid #f0f0f0;
+}
+
 .c0 {
   --note: #f28bb0;
 }

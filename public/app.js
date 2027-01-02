@@ -174,8 +174,10 @@ let terminalOpen = false
 let lastChatState = ''
 
 // The message box takes focus back only when the terminal panel does not have it.
+// In Edit the message is the notes view's page, so the cursor goes there and not to the hidden box.
 function focusPrompt() {
-  if (!terminal.hasFocus()) prompt.focus()
+  if (terminal.hasFocus() || (expanded && annotator.focus())) return
+  prompt.focus()
 }
 
 function setTerminal(open) {
